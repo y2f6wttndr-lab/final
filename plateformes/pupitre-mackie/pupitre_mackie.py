@@ -238,6 +238,12 @@ class PupitreMackie(BASE.Pupitre):
         self._clk_erreur = ""
         self._clk_nb_ipads = 0
         self._clk_maitre = charger_maitre()
+        # L'horloge n'est envoyée que pendant la lecture : un fil la coupe dès que
+        # la lecture s'arrête, quel que soit le chemin d'arrêt (touche STOP, miroir,
+        # perte de maîtrise). Sans cela, le processus d'horloge continuait ses F8
+        # après l'arrêt.
+        self._fil_clk_etat = threading.Thread(target=self._boucle_horloge, name="midi-clock-etat", daemon=True)
+        self._fil_clk_etat.start()
 
     def _callback_mpk(self, msg):
         # Joystick coupé : le pitch bend est ignoré. Le CC1 du joystick est le même
@@ -557,6 +563,8 @@ class PupitreMackie(BASE.Pupitre):
     def _clk_start(self):
         """Lance le processus dédié qui émet START/F8/STOP vers tous les iPad RTP-MIDI."""
         self._clk_preparer()
+        if not (self._clk_maitre and self.etat.get("playing")):
+            return
         if self._clk_running:
             return
         self._clk_cibles = []
@@ -626,6 +634,17 @@ class PupitreMackie(BASE.Pupitre):
         print("MIDI clock send : STOP", flush=True)
         self.marquer_module("transport")
 
+    def _boucle_horloge(self):
+        """Surveille la lecture : l'horloge est coupée dès qu'elle s'arrête."""
+        while True:
+            time.sleep(0.05)
+            try:
+                self._clk_preparer()
+                if self._clk_running and not (self._clk_maitre and self.etat.get("playing")):
+                    self._clk_stop()
+            except Exception as e:
+                print("MIDI clock : surveillance de la lecture : %s" % e, flush=True)
+
     def controle_miroir_recu(self, source, nom, v):
         """Quand le Pi est maître de l'horloge, les iPad (esclaves) ne réécrivent
         ni son tempo ni sa LECTURE par le miroir NRPN. Sans cela, le BPM renvoyé
@@ -648,6 +667,27 @@ class PupitreMackie(BASE.Pupitre):
             self._clk_start()
         else:
             self._clk_stop()
+
+    def demander_transport(self):
+        """N'interroge la sonde de transport que pendant la lecture.
+
+        À l'arrêt, le pupitre envoyait « sonde:transport » toutes les 1,5 s,
+        et l'iPad répondait par ses NRPN de miroir : des messages réguliers
+        sans aucun rapport avec le tempo, reçus en permanence par l'iPad.
+        """
+        if not self.etat.get("playing"):
+            return
+        return super().demander_transport()
+
+    def demander_songs(self, force=False):
+        """Ne relit la carte des séquences en boucle que pendant la lecture.
+
+        Les demandes explicites (changement d'écran vers SONG) restent
+        autorisées, car elles répondent à un geste de l'utilisateur.
+        """
+        if not force and not self.etat.get("playing"):
+            return
+        return super().demander_songs(force)
 
     def _clk_toggle_maitre(self):
         """CLOCK ENVOI est le réglage maître : vert = non maître (LECTURE
