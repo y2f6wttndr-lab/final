@@ -24,6 +24,8 @@ import sys
 import threading
 import time
 
+import numpy as np
+
 ICI = os.path.dirname(os.path.abspath(__file__))
 if ICI not in sys.path:
     sys.path.insert(0, ICI)
@@ -45,6 +47,173 @@ def _charger_original():
 
 BASE = _charger_original()
 _BASE_PUPITRE = BASE.Pupitre
+
+# [UI LÉGÈRE] Le pupitre est dessiné en 1920x720, puis recopié dans /dev/fb0.
+# Pour alléger le Pi, on dessine en interne à une définition réduite (2/3 par
+# défaut = 1280x480) et on agrandit au plus proche voisin vers le framebuffer.
+# Toutes les coordonnées logiques restent celles de 1920x720 : seule la couche
+# de dessin les met à l'échelle. TAMBOUR_ECHELLE=1 désactive ce mode.
+_UI_SCALE = max(0.25, min(1.0, float(os.environ.get("TAMBOUR_ECHELLE", "0.6666666667"))))
+_PG = BASE.pygame
+
+
+def _ui_point(p, s):
+    return (int(round(p[0] * s)), int(round(p[1] * s)))
+
+
+def _ui_rect(r, s):
+    if isinstance(r, _PG.Rect):
+        return _PG.Rect(int(round(r.x * s)), int(round(r.y * s)),
+                        max(1, int(round(r.width * s))), max(1, int(round(r.height * s))))
+    x, y, w, h = r
+    return (int(round(x * s)), int(round(y * s)), max(1, int(round(w * s))), max(1, int(round(h * s))))
+
+
+def _ui_width(v, s):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return v
+    if v <= 0:
+        # pygame attend un entier : 0.0 (largeur nulle, bordure pleine) est refusé.
+        return int(v)
+    return max(1, int(round(v * s)))
+
+
+def _ui_points(points, s):
+    return [_ui_point(p, s) for p in points]
+
+
+class _ScaledSurface:
+    """Surface de dessin logique (1920x720) reportée dans une surface réelle plus petite."""
+
+    def __init__(self, real, scale):
+        self.real = real
+        self.scale = float(scale)
+        self._clip = None
+
+    def fill(self, color, rect=None, special_flags=0):
+        if rect is None:
+            return self.real.fill(color, special_flags=special_flags)
+        return self.real.fill(color, _ui_rect(rect, self.scale), special_flags)
+
+    def set_clip(self, rect):
+        self._clip = rect
+        return self.real.set_clip(None if rect is None else _ui_rect(rect, self.scale))
+
+    def get_clip(self):
+        # La base sauvegarde le clip puis le restaure : on rend le rectangle
+        # logique pour qu'il ne soit pas remis à l'échelle une seconde fois.
+        return self._clip
+
+    def blit(self, source, dest, area=None, special_flags=0):
+        if isinstance(dest, _PG.Rect):
+            d = _ui_rect(dest, self.scale)
+        else:
+            d = _ui_point(dest, self.scale)
+        return self.real.blit(source, d, area, special_flags)
+
+    def subsurface(self, rect):
+        return self.real.subsurface(_ui_rect(rect, self.scale))
+
+    def get_size(self):
+        return self.real.get_size()
+
+    def get_width(self):
+        return self.real.get_width()
+
+    def get_height(self):
+        return self.real.get_height()
+
+
+def _indices_ui(n_dst, n_src):
+    """Indice du pixel source réduit pour chaque pixel de sortie (voisin le plus proche)."""
+    return np.minimum(n_src - 1, ((np.arange(n_dst, dtype=np.float64) + 0.5) * (n_src / float(n_dst))).astype(np.int32))
+
+
+def _ui_patch_draw():
+    """Met à l'échelle les primitives pygame.draw quand elles visent la surface réduite."""
+    draw = _PG.draw
+    orig_rect, orig_circle = draw.rect, draw.circle
+    orig_line, orig_lines, orig_polygon = draw.line, draw.lines, draw.polygon
+
+    def rect(surface, color, r, width=0, border_radius=0, *args, **kwargs):
+        if isinstance(surface, _ScaledSurface):
+            s = surface.scale
+            return orig_rect(surface.real, color, _ui_rect(r, s), _ui_width(width, s),
+                             _ui_width(border_radius, s), *args, **kwargs)
+        return orig_rect(surface, color, r, width, border_radius, *args, **kwargs)
+
+    def circle(surface, color, center, radius, width=0, *args, **kwargs):
+        if isinstance(surface, _ScaledSurface):
+            s = surface.scale
+            return orig_circle(surface.real, color, _ui_point(center, s),
+                               max(1, int(round(radius * s))), _ui_width(width, s), *args, **kwargs)
+        return orig_circle(surface, color, center, radius, width, *args, **kwargs)
+
+    def line(surface, color, start, end, width=1, *args, **kwargs):
+        if isinstance(surface, _ScaledSurface):
+            s = surface.scale
+            return orig_line(surface.real, color, _ui_point(start, s), _ui_point(end, s),
+                             _ui_width(width, s), *args, **kwargs)
+        return orig_line(surface, color, start, end, width, *args, **kwargs)
+
+    def lines(surface, color, closed, points, width=1, *args, **kwargs):
+        if isinstance(surface, _ScaledSurface):
+            s = surface.scale
+            return orig_lines(surface.real, color, closed, _ui_points(points, s),
+                              _ui_width(width, s), *args, **kwargs)
+        return orig_lines(surface, color, closed, points, width, *args, **kwargs)
+
+    def polygon(surface, color, points, width=0, *args, **kwargs):
+        if isinstance(surface, _ScaledSurface):
+            s = surface.scale
+            return orig_polygon(surface.real, color, _ui_points(points, s),
+                                _ui_width(width, s), *args, **kwargs)
+        return orig_polygon(surface, color, points, width, *args, **kwargs)
+
+    draw.rect, draw.circle = rect, circle
+    draw.line, draw.lines, draw.polygon = line, lines, polygon
+
+
+_ui_patch_draw()
+
+_TEXTES = {}
+
+
+def _texte_cache(surface, s, size, color, pos, anchor="topleft", bold=True):
+    """Texte mis en cache ; à l'échelle réduite, la police et la position sont réduites."""
+    try:
+        couleur = tuple(int(c) for c in color)
+    except TypeError:
+        couleur = tuple(color)
+    if isinstance(surface, _ScaledSurface):
+        sc = surface.scale
+        nsize = max(1, int(round(int(size) * sc)))
+        cle = (str(s), nsize, couleur, bool(bold))
+        image = _TEXTES.get(cle)
+        if image is None:
+            image = BASE.font(nsize, bool(bold)).render(str(s), True, couleur)
+            if len(_TEXTES) > 1536:
+                _TEXTES.clear()
+            _TEXTES[cle] = image
+        rect = image.get_rect(**{anchor: _ui_point(pos, sc)})
+        surface.real.blit(image, rect)
+        return _PG.Rect(int(round(rect.x / sc)), int(round(rect.y / sc)),
+                        int(round(rect.width / sc)), int(round(rect.height / sc)))
+    cle = (str(s), int(size), couleur, bool(bold))
+    image = _TEXTES.get(cle)
+    if image is None:
+        image = BASE.font(int(size), bool(bold)).render(str(s), True, couleur)
+        if len(_TEXTES) > 1536:
+            _TEXTES.clear()
+        _TEXTES[cle] = image
+    rect = image.get_rect(**{anchor: pos})
+    surface.blit(image, rect)
+    return rect
+
+
+BASE.texte = _texte_cache
 
 # Les touches noires du clavier portent les mêmes numéros que les pads (par ex. 37, 39,
 # 44, 46...) : le filtre par note de l'ancien pupitre les coupait aussi. On le neutralise
@@ -215,6 +384,15 @@ class PupitreMackie(BASE.Pupitre):
         # les notes et les faisait paraître quantisées.
         self.file_mpk_notes = queue.Queue()
         super().__init__()
+        # [UI LÉGÈRE] On remplace la surface 1920x720 de la base par une surface
+        # réduite : tout le dessin logique reste inchangé, mais les pixels sont
+        # calculés en 1280x480 puis agrandis au voisin le plus proche vers /dev/fb0.
+        self._ui_pixels = None
+        if _UI_SCALE < 0.999:
+            sw = max(1, int(round(BASE.W * _UI_SCALE)))
+            sh = max(1, int(round(BASE.H * _UI_SCALE)))
+            self.ecran = _ScaledSurface(_PG.Surface((sw, sh)), _UI_SCALE)
+            self._ui_pixels = (_indices_ui(BASE.W, sw), _indices_ui(BASE.H, sh))
         self.mpk_axe_cible = None
         self.mpk_pad_slot = None
         self.mpk_pads_tenus = {}
@@ -238,6 +416,40 @@ class PupitreMackie(BASE.Pupitre):
         self._clk_erreur = ""
         self._clk_nb_ipads = 0
         self._clk_maitre = charger_maitre()
+        # L'horloge n'est envoyée que pendant la lecture : un fil la coupe dès que
+        # la lecture s'arrête, quel que soit le chemin d'arrêt (touche STOP, miroir,
+        # perte de maîtrise). Sans cela, le processus d'horloge continuait ses F8
+        # après l'arrêt.
+        self._fil_clk_etat = threading.Thread(target=self._boucle_horloge, name="midi-clock-etat", daemon=True)
+        self._fil_clk_etat.start()
+
+    def publier_rect(self, rect):
+        """Écrit un rectangle logique dans /dev/fb0, en agrandissant le rendu réduit."""
+        if not isinstance(self.ecran, _ScaledSurface):
+            return _BASE_PUPITRE.publier_rect(self, rect)
+        rect = _PG.Rect(rect).clip(_PG.Rect(0, 0, BASE.W, BASE.H))
+        if rect.width <= 0 or rect.height <= 0:
+            return
+        ix, iy = self._ui_pixels
+        sx = ix[rect.x:rect.right]
+        sy = iy[rect.y:rect.bottom]
+        sx0, sx1 = int(sx.min()), int(sx.max()) + 1
+        sy0, sy1 = int(sy.min()), int(sy.max()) + 1
+        zone = self.ecran.real.subsurface(_PG.Rect(sx0, sy0, sx1 - sx0, sy1 - sy0))
+        rgb = np.frombuffer(_PG.image.tobytes(zone, "RGB"), dtype=np.uint8).reshape(
+            sy1 - sy0, sx1 - sx0, 3)
+        rgb = rgb[sy - sy0][:, sx - sx0]
+        v16 = (((rgb[..., 0].astype(np.uint16) >> 3) << 11)
+               | ((rgb[..., 1].astype(np.uint16) >> 2) << 5)
+               | (rgb[..., 2].astype(np.uint16) >> 3))
+        fb = np.frombuffer(self.fb_mm, dtype="<u2").reshape(BASE.H, BASE.W)
+        fb[rect.y:rect.bottom, rect.x:rect.right] = v16.astype("<u2")
+
+    def capturer_png(self, chemin):
+        if isinstance(self.ecran, _ScaledSurface):
+            _PG.image.save(_PG.transform.scale(self.ecran.real, (BASE.W, BASE.H)), chemin)
+        else:
+            _PG.image.save(self.ecran, chemin)
 
     def _callback_mpk(self, msg):
         # Joystick coupé : le pitch bend est ignoré. Le CC1 du joystick est le même
@@ -557,6 +769,8 @@ class PupitreMackie(BASE.Pupitre):
     def _clk_start(self):
         """Lance le processus dédié qui émet START/F8/STOP vers tous les iPad RTP-MIDI."""
         self._clk_preparer()
+        if not (self._clk_maitre and self.etat.get("playing")):
+            return
         if self._clk_running:
             return
         self._clk_cibles = []
@@ -626,6 +840,17 @@ class PupitreMackie(BASE.Pupitre):
         print("MIDI clock send : STOP", flush=True)
         self.marquer_module("transport")
 
+    def _boucle_horloge(self):
+        """Surveille la lecture : l'horloge est coupée dès qu'elle s'arrête."""
+        while True:
+            time.sleep(0.05)
+            try:
+                self._clk_preparer()
+                if self._clk_running and not (self._clk_maitre and self.etat.get("playing")):
+                    self._clk_stop()
+            except Exception as e:
+                print("MIDI clock : surveillance de la lecture : %s" % e, flush=True)
+
     def controle_miroir_recu(self, source, nom, v):
         """Quand le Pi est maître de l'horloge, les iPad (esclaves) ne réécrivent
         ni son tempo ni sa LECTURE par le miroir NRPN. Sans cela, le BPM renvoyé
@@ -648,6 +873,41 @@ class PupitreMackie(BASE.Pupitre):
             self._clk_start()
         else:
             self._clk_stop()
+
+    def demander_transport(self):
+        """N'interroge la sonde de transport que pendant la lecture.
+
+        À l'arrêt, le pupitre envoyait « sonde:transport » toutes les 1,5 s,
+        et l'iPad répondait par ses NRPN de miroir : des messages réguliers
+        sans aucun rapport avec le tempo, reçus en permanence par l'iPad.
+        """
+        if not self.etat.get("playing"):
+            return
+        return super().demander_transport()
+
+    def demander_songs(self, force=False):
+        """Garde le miroir SONG sans relancer le sondage permanent à l'arrêt.
+
+        Pendant la lecture, la base relit la carte en boucle (1,5 s) pour le
+        miroir en direct. À l'arrêt, la carte n'est demandée que si elle manque
+        ou si un geste l'a marquée à rafraîchir (démarrage, changement de module
+        ou d'iPad, bascule vers SONG), avec une nouvelle tentative toutes les 3 s
+        tant que l'iPad n'a pas répondu. Une fois la carte connue, le Pi
+        n'envoie plus de demande périodique.
+        """
+        if self.etat.get("playing"):
+            return super().demander_songs(force)
+        maintenant = time.monotonic()
+        for slot in sorted(self.slots_song_visibles()):
+            if self.ipad_du_slot(slot) is None:
+                continue
+            d = self.song_data[slot]
+            if not force and not d["a_demander"]:
+                if d["map"] is not None or maintenant - d["demande_t"] < 3.0:
+                    continue
+            d["a_demander"] = False
+            d["demande_t"] = maintenant
+            self.nrpn_piste(slot, "miroir:songs", 1.0)
 
     def _clk_toggle_maitre(self):
         """CLOCK ENVOI est le réglage maître : vert = non maître (LECTURE

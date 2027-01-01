@@ -1,5 +1,5 @@
 [Unit]
-Description=TAMBOUR - choix au demarrage : interface CLASSIQUE ou MACKIE
+Description=TAMBOUR - demarrage direct de l'interface MACKIE
 After=local-fs.target bluetooth.service pi-blemidi.service rtpmidid.service
 Wants=pi-blemidi.service rtpmidid.service
 
@@ -7,7 +7,7 @@ Wants=pi-blemidi.service rtpmidid.service
 Type=oneshot
 Environment=PYTHONUNBUFFERED=1
 ExecStartPre=/bin/sh -c 'echo 0 > /sys/class/vtconsole/vtcon1/bind 2>/dev/null || true; echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null || true'
-ExecStart=/usr/bin/python3 -u /home/azerty/pupitre-mackie/choisir_interface.py
+ExecStart=/usr/bin/python3 -u /home/azerty/pupitre-mackie/choisir_interface.py --choix mackie
 TimeoutStartSec=45
 
 [Install]

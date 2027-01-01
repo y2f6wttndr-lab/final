@@ -479,7 +479,7 @@ const UI = (() => {
   // l'estimation AVAudioSession.outputLatency rapportée par audioBuffer(), sinon sur 0.
   function latenceSortie() {
     const c = TB.ctx;
-    if (c && Number.isFinite(c.outputLatency) && c.outputLatency > 0) return c.outputLatency;
+    if ((!U.audioProfil || U.audioProfil.variante !== 'ios17') && c && Number.isFinite(c.outputLatency) && c.outputLatency > 0) return c.outputLatency;
     const i = U.tamponInfo;
     return i && Number.isFinite(i.latenceSortieMs) && i.latenceSortieMs > 0 ? i.latenceSortieMs / 1000 : 0;
   }
@@ -564,6 +564,7 @@ const UI = (() => {
       await tampon();
       CINE.etat('DÉMARRAGE DU MOTEUR…');
       await TB.init();
+      profilAudioMaj().catch(() => {});
       // [CINÉMATIQUE] le contexte reste parfois suspendu sans geste (règle des navigateurs) : on ne bloque pas le
       // démarrage ; le premier toucher sur l'écran d'accueil TAMBOUR ouvre le son, puis le son signature part.
       if (TB.ctx.state !== 'running') await CINE.attendreSon();
@@ -586,7 +587,7 @@ const UI = (() => {
     // d'E/S de WebKit et peut faire planter l'app (assertion WebKit), sans obtenir la taille demandée sur iPadOS récent.
     setTimeout(() => tampon(), 1500);
     TB.ctx.addEventListener('statechange', () => { if (TB.ctx.state === 'running' && !coupe('etatMoteur', 'réglages audio à la reprise du moteur')) { setTimeout(tampon, 400); try { if (TB.sessionLecture) TB.sessionLecture(); } catch (e) { /* rien */ } } });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && !coupe('retourVisible', 'réglages audio au retour')) setTimeout(() => { try { if (TB.veilleAudio) TB.veilleAudio(); } catch (e) { /* rien */ } try { if (TB.sessionLecture) TB.sessionLecture(); } catch (e) { /* rien */ } if (!TB.ctx || TB.ctx.state !== 'running') tampon(); sessFix(); }, 600); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && !coupe('retourVisible', 'réglages audio au retour')) setTimeout(() => { try { if (TB.veilleAudio) TB.veilleAudio(); } catch (e) { /* rien */ } try { if (TB.sessionLecture) TB.sessionLecture(); } catch (e) { /* rien */ } if (!TB.ctx || TB.ctx.state !== 'running') tampon(); sessFix(); profilAudioMaj().catch(() => {}); }, 600); });
     // [MODULE DJ] filet : iOS peut rester en « enregistrement » alors qu'aucune entrée ne sert (haut-parleur muet,
     // son seulement au casque). On vérifie une fois le moteur lancé, puis à chaque retour dans l'app.
     setTimeout(sessFix, 1200);
@@ -635,6 +636,91 @@ const UI = (() => {
   // La valeur réellement accordée (ioBufferDuration × sampleRate) est relue et affichée telle quelle.
   // [FRÉQUENCE] le graphe Web Audio est fixé à 48 000 Hz par le moteur (FREQ_GRAPHE) sur tous les iPad.
   U.tamponInfo = null; let tamponEnCours = null;
+  // [PROFIL AUDIO] Variante par génération d'iOS (iPadOS 17 vs 18/26) : détectée à chaque lancement et
+  // à chaque reprise audio à partir de la version native et des capacités réellement exposées. Le choix
+  // AUTO / iOS 17 / iOS 18+ de RÉGLAGES › DÉVELOPPEUR ne fait que forcer cette variante. Clé de diagnostic,
+  // hors sauvegarde des réglages ; les latences et la fréquence matérielle sont relues à chaque reprise.
+  const PROFIL_K = 'tambour5.audio.profil', PROFIL_CHOIX = ['auto', 'ios17', 'ios18'];
+  const profilNorm = (p) => {
+    const j = p && typeof p === 'object' ? p : {};
+    return Object.assign({}, j, {
+      choix: PROFIL_CHOIX.includes(j.choix) ? j.choix : 'auto',
+      auto: j.auto === 'ios17' || j.auto === 'ios18' ? j.auto : '',
+      variante: j.variante === 'ios17' || j.variante === 'ios18' ? j.variante : ''
+    });
+  };
+  U.audioProfil = (() => {
+    try { const s = STORE.lireTexte(PROFIL_K); return s ? profilNorm(JSON.parse(s)) : profilNorm(null); } catch (e) { return profilNorm(null); }
+  })();
+  let profilEnCours = null, profilVu = '';
+  function profilVersion(s) {
+    const m = /(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(String(s || ''));
+    return m ? { maj: +m[1], mineur: m[2] ? +m[2] : 0, texte: m[0] } : null;
+  }
+  function profilVersionUA() {
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+    const m = /(?:CPU (?:iPhone )?OS|OS)\s+(\d+)_(\d+)/.exec(ua);
+    return m ? { maj: +m[1], mineur: +m[2] } : null;
+  }
+  async function profilAudioMaj(choixForce) {
+    if (profilEnCours) { try { await profilEnCours; } catch (e) { /* rien */ } }
+    const pr = (async () => {
+      let d = null;
+      try {
+        const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
+        if (NP && typeof NP.devInfo === 'function') d = await NP.devInfo();
+      } catch (e) { d = null; }
+      const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+      const apple = /iPad|iPhone|iPod/.test(ua) || !!(d && /iPadOS|iOS/.test(String(d.systeme || '')));
+      const vn = d && d.systeme ? profilVersion(d.systeme) : null;
+      const vu = vn || profilVersionUA();
+      const c = (typeof TB !== 'undefined') ? TB.ctx : null;
+      const api = !!(c && Number.isFinite(c.outputLatency) && c.outputLatency > 0);
+      let auto = '';
+      if (apple) auto = vu ? (vu.maj >= 18 ? 'ios18' : 'ios17') : (api ? 'ios18' : 'ios17');
+      const avant = profilNorm(U.audioProfil);
+      const choix = PROFIL_CHOIX.includes(choixForce) ? choixForce : avant.choix;
+      const variante = choix === 'auto' ? auto : choix;
+      U.audioProfil = Object.assign({}, avant, { choix, auto, variante });
+      let at = null;
+      try { if (typeof TB !== 'undefined' && TB.transport && typeof TB.transport.audioTiming === 'function') at = TB.transport.audioTiming(); } catch (e) { at = null; }
+      const tamp = U.tamponInfo || {};
+      const p = {
+        v: 1, choix, auto, variante,
+        version: d && d.systeme ? String(d.systeme) : (vu ? 'iOS ' + vu.maj + '.' + vu.mineur : ''),
+        versionMaj: vu ? vu.maj : null,
+        versionSource: vn ? 'natif' : (vu ? 'ua' : 'aucune'),
+        plateforme: apple ? 'ios' : 'autre',
+        modele: d && d.modele ? String(d.modele) : '',
+        date: new Date().toISOString(),
+        graphe: c && c.sampleRate ? c.sampleRate : null,
+        materiel: d && Number.isFinite(+d.frequenceMaterielle) && +d.frequenceMaterielle > 0 ? +d.frequenceMaterielle : (Number.isFinite(+tamp.frequence) && +tamp.frequence > 0 ? +tamp.frequence : null),
+        baseMs: at && Number.isFinite(+at.baseLatencyMs) ? +at.baseLatencyMs : 0,
+        sortieMs: at && Number.isFinite(+at.outputLatencyMs) ? +at.outputLatencyMs : 0,
+        nativeMs: at && Number.isFinite(+at.nativeLatencyMs) ? +at.nativeLatencyMs : 0,
+        retenueMs: at && Number.isFinite(+at.latenceRetenueMs) ? +at.latenceRetenueMs : 0,
+        sourceLatence: variante !== 'ios17' && api ? 'api' : 'natif',
+        apiDispo: api,
+        getOutputTimestamp: !!(c && typeof c.getOutputTimestamp === 'function'),
+        bluetooth: !!tamp.bluetooth,
+        thermique: d && d.thermique ? String(d.thermique) : '',
+        economieEnergie: d ? !!d.economieEnergie : null,
+        ua
+      };
+      U.audioProfil = p;
+      try { STORE.ecrireTexte(PROFIL_K, JSON.stringify(p)); } catch (e) { /* stockage plein */ }
+      const cle = [p.choix, p.variante, p.version, p.materiel].join('|');
+      if (cle !== profilVu) {
+        profilVu = cle;
+        try {
+          if (typeof DEV !== 'undefined' && DEV.note) DEV.note('son', 'profil audio/sync : ' + (p.variante || 'standard') + ' (choix ' + p.choix + ') · ' + (p.version || 'version ?') + ' · ' + (p.modele || 'modèle ?') + ' · graphe ' + (p.graphe || '?') + ' Hz · sortie ' + (p.materiel || '?') + ' Hz · base ' + p.baseMs + ' / sortie ' + p.sortieMs + ' / retenue ' + p.retenueMs + ' ms · latence ' + p.sourceLatence, { profil: p });
+        } catch (e) { /* rien */ }
+      }
+      return p;
+    })();
+    profilEnCours = pr;
+    try { return await pr; } finally { if (profilEnCours === pr) profilEnCours = null; }
+  }
   function tampon(force) {
     const NP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
     if (!NP || !NP.audioBuffer) return Promise.resolve(null);
@@ -649,6 +735,7 @@ const UI = (() => {
       U.tamponInfo = { demandeFrames: frames, demande: frames ? +(frames / 48000 * 1000).toFixed(2) : 0, frames: obtenuFrames, obtenu, obtenuFrames, frequence, frequenceGraphe: graphe, frequenceDemandee: graphe, latenceSortieMs: r && r.latenceSortieMs, bluetooth: !!(r && r.bluetooth) };
       avertirSortie();
       if (typeof DEV !== 'undefined') DEV.note('son', 'tampon demandé ' + (frames ? frames + ' éch. (' + (frames / 48000 * 1000).toFixed(2) + ' ms @48k)' : 'par iOS') + (force ? ' · RÉAPPLIQUÉ' : '') + ' · obtenu ' + (obtenuFrames != null ? obtenuFrames + ' éch. (' + (obtenu != null ? obtenu.toFixed(2) : '?') + ' ms)' : '?') + (frequence != null ? ' · sortie ' + Math.round(frequence) + ' Hz' : ''));
+      profilAudioMaj().catch(() => {});
       return r;
     }).catch(() => null);
     if (!force) { tamponEnCours = pr; pr.then(() => { if (tamponEnCours === pr) tamponEnCours = null; }); }
@@ -784,5 +871,5 @@ const UI = (() => {
     requestAnimationFrame(frame);
     setTimeout(start, 80);
   }
-  return Object.assign(U, { h, img, key, press, drag, pop, closePop, pbtn, seg, toast, local, show, boot, hideTip, fit, tampon, latenceSortie, NAV8 });
+  return Object.assign(U, { h, img, key, press, drag, pop, closePop, pbtn, seg, toast, local, show, boot, hideTip, fit, tampon, latenceSortie, profilAudio: { maj: profilAudioMaj }, NAV8 });
 })();

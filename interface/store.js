@@ -15,7 +15,8 @@ const STORE = (() => {
   const SNAP = 'tambour5.reglages.snapshot';
   const HORS_REGLAGES = new Set([
     'tambour5.v1', 'tambour5.sons.v1', 'tambour5.dev.journal', 'tambour5.tampon.vu', 'tambour5.audio.test',
-    'tambour5.niveau.mesure', 'tambour5.rotation.v1', 'tambour5.p4mode.repare', 'tambour5.p4propose'
+    'tambour5.niveau.mesure', 'tambour5.rotation.v1', 'tambour5.p4mode.repare', 'tambour5.p4propose',
+    'tambour5.audio.profil'
   ]);
   let instantane = null, instantaneActif = false;
 
