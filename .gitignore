@@ -17,6 +17,7 @@ __pycache__/
 # divers
 .tmp/
 .dsh-tmp/
+.dsh-tmp-*
 .eslintcache
 *.log
 .DS_Store
