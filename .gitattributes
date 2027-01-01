@@ -1,2 +1,10 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Cibles assemblées en CRLF (voir sources/assemblage.json) : forcer CRLF dans
+# l'arbre de travail sur toutes les plateformes, y compris Linux (CI).
+moteur/engine/tambour-audio.js text eol=crlf
+moteur/engine/worklet.js text eol=crlf
+moteur/tb-synth-module.js text eol=crlf
+moteur/synthe-worklet.js text eol=crlf
+moteur/modules/module-echantillons.js text eol=crlf

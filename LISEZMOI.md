@@ -63,6 +63,9 @@ vérification au lieu de produire une application incohérente.
   saut de ligne.
 - La cible est la concaténation exacte des fragments, avec ses fins de ligne
   (voir `sources/assemblage.json`). L'assembleur n'ajoute ni en-tête, ni date, ni hash.
+- Les cibles déclarées `"eol": "crlf"` le sont aussi dans `.gitattributes`
+  (`text eol=crlf`) : sans cela, `git` les ressort en LF sous Linux et la CI
+  échoue au contrôle d'assemblage.
 - Un fragment identique partagé par plusieurs cibles n'existe qu'une fois.
   `sources/commun/effets-jeu.js` contient le processeur `tb-pfx` unique, partagé
   par les worklets `engine/worklet.js`, `synthe-worklet.js` et
