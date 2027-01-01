@@ -193,4 +193,21 @@ assert.ok(bug.errMax <= 2, 'le repli après rejet Safari doit rester calé');
   assert.ok(errAvant <= 2, `saut de currentTime +40 ms : erreur beatAudible ${errAvant.toFixed(2)} ms`);
   assert.ok(T.aud.sauts >= 1, 'le saut vers l’avant doit être détecté');
 }
+
+// 8. Dérive lente de currentTime avec des appels espacés (sonde DÉVELOPPEUR ≈ 2/s,
+//    cas de l'iPad 6) : la fenêtre ne doit pas garder un minimum vieux de 32 appels.
+{
+  const fake = fauxCtx({ blockMs: 8, baseMs: 4, outMs: 4 });
+  T.setCtx(fake); T.setPlaying(1); T.setMaster(0, 0);
+  const derive = 0.0033;   // 0,33 % : ≈ 3,3 ms/s
+  let errMax = 0;
+  for (let k = 0, t = 1000; k < 80; k++, t += 500) {
+    horloge = t;
+    fake.currentTime = (t / 1000) * (1 - derive);
+    const e = Math.abs(m(phase(t), (fake.currentTime - 0.008) / q()));
+    if (k >= 8) errMax = Math.max(errMax, e);
+  }
+  assert.ok(errMax <= 10, `dérive lente + appels espacés : erreur ${errMax.toFixed(2)} ms (max 10)`);
+  console.log(`  dérive lente 3,3 ms/s, appels toutes les 500 ms : erreur max ${errMax.toFixed(2)} ms`);
+}
 console.log('✓ LINK TAMBOUR — position audible : blocs, latences de sortie, getOutputTimestamp et changement de sortie');

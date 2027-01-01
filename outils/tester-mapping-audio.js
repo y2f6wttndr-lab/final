@@ -45,23 +45,26 @@ assert.strictEqual(typeof ctx.__reset, 'function', 'resetAudioMapping accessible
 assert.strictEqual(typeof ctx.__extDiag, 'function', 'extDiag accessible');
 
 // Fenêtres polluées, ancrage posé : le recalage doit tout remettre à zéro.
-EXT.offB = [1, 2, 3]; EXT.offI = 2; EXT.off = 12.5; EXT.anc = 1; EXT.err = [0.001]; EXT.n = 42; EXT.p0 = 1;
-SA.brut = [1, 2]; SA.i = 1; SA.off = 34.5; SA.trace = 'x';
+EXT.offB = [1, 2, 3]; EXT.offI = 2; EXT.off = 12.5; EXT.rawOff = 15; EXT.anc = 1; EXT.err = [0.001]; EXT.n = 42; EXT.p0 = 1;
+SA.brut = [1, 2]; SA.temps = [1, 2]; SA.i = 1; SA.off = 34.5; SA.raw = 37; SA.trace = 'x';
 assert.strictEqual(ctx.__reset(), true, 'resetAudioMapping renvoie true');
 assert.strictEqual(SA.off, 0, 'SORTIE.off remis à zéro');
 assert.strictEqual(SA.brut.length, 0, 'fenêtre SORTIE vidée');
+assert.strictEqual(SA.temps.length, 0, 'horodatages SORTIE vidés');
+assert.strictEqual(SA.raw, 0, 'SORTIE.raw remis à zéro');
 assert.strictEqual(SA.i, 0, 'index SORTIE remis à zéro');
 assert.strictEqual(EXT.off, 0, 'EXT.off remis à zéro');
+assert.strictEqual(EXT.rawOff, 0, 'EXT.rawOff remis à zéro');
 assert.strictEqual(EXT.offB.length, 0, 'fenêtre EXT vidée');
 assert.strictEqual(EXT.anc, 0, 'ancrage EXT réinitialisé');
 assert.strictEqual(EXT.err.length, 0, 'erreurs de phase vidées');
 
 const d = ctx.__extDiag();
 assert.ok(d && d.ext && d.master && d.sortie, 'extDiag expose ext, master et sortie');
-for (const k of ['off', 'anc', 'n', 'p0', 'err', 'decalageMs', 'bpmE', 'offB']) {
+for (const k of ['off', 'rawOff', 'anc', 'n', 'p0', 'err', 'decalageMs', 'bpmE', 'offB']) {
   assert.ok(k in d.ext, 'extDiag.ext doit contenir ' + k);
 }
-assert.ok('off' in d.sortie && 'mode' in d.sortie && 'brut' in d.sortie, 'extDiag.sortie : off, mode, brut');
+assert.ok('off' in d.sortie && 'raw' in d.sortie && 'mode' in d.sortie && 'brut' in d.sortie, 'extDiag.sortie : off, raw, mode, brut');
 assert.ok('next' in d.master && 'tick' in d.master, 'extDiag.master : next, tick');
 
 // --- Simulation d'un saut de currentTime dans le suivi MIDI (extPulse) ---

@@ -122,6 +122,7 @@ def resume(o):
         "t": o.get("iso"), "bpm": bpm, "playing": o.get("playing"),
         "beat": bt, "beatAudible": ba, "diffMs": diff,
         "mode": au.get("mode"), "sortieOffMs": au.get("offsetPerfCtxMs"),
+        "sortieRawMs": au.get("rawOffsetMs"), "extRawMs": e.get("rawOff"),
         "extOffMs": e.get("off"), "anc": e.get("anc"), "n": e.get("n"), "p0": e.get("p0"),
         "errMs": (err[-1] * 1000.0) if err else None, "decalageMs": e.get("decalageMs"),
         "bpmE": e.get("bpmE"), "sortieMode": so.get("mode"),
