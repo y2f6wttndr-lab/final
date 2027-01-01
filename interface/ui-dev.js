@@ -443,6 +443,48 @@ const DEV = (() => {
     return { format: 'tambour5-journal', version: 1, date: new Date().toISOString(), appareil: await appareil().catch(() => ({})), reglages: reglages(), journal: J.slice() };
   }
 
+  // ---------- SONDE DE SYNCHRO (diagnostic par USB) ----------
+  // Un instantané JSON par seconde dans le stockage local (tambour5.dev.synchro) : le poste de
+  // développement le récupère dans le conteneur de l'app, sans Web Inspector ni export manuel.
+  // Les changements de mode, de source MIDI et de lecture sont aussi notés dans le journal (type SYNCHRO).
+  const SYK = 'tambour5.dev.synchro', SYOFF = 'tambour5.dev.synchroOFF';
+  let sondeSynchroOn = true;
+  try { sondeSynchroOn = STORE.lireTexte(SYOFF) !== 'non'; } catch (e) { sondeSynchroOn = true; }
+  const syVu = { source: null, lecture: null, mode: null };
+  let syDernier = null;
+  function syncSnapshot() {
+    if (typeof TB === 'undefined' || !TB.S) return null;
+    const tr = TB.transport || {};
+    const at = typeof tr.audioTiming === 'function' ? tr.audioTiming() : null;
+    const bt = typeof tr.beat === 'function' ? tr.beat() : null;
+    const ba = typeof tr.beatAudible === 'function' ? tr.beatAudible() : null;
+    const m = typeof MIDI !== 'undefined' ? MIDI : null;
+    const st = typeof ST !== 'undefined' ? ST : {};
+    return { t: Date.now(), iso: new Date().toISOString(),
+      mode: st.syncMode || '', role: st.syncRole || '', clockIn: st.clockIn ? 1 : 0, clockOut: st.clockOut ? 1 : 0,
+      bpm: +TB.S.bpm, playing: !!TB.playing, beat: bt, beatAudible: ba, audio: at,
+      midi: m ? { actif: !!m.actif, source: m.syncSource || '', sourceNom: m.syncSourceName || '',
+        ageMs: m.syncLockAge == null ? null : +(+m.syncLockAge).toFixed(1),
+        clockFollow: m.clockFollow | 0, clock: m.clock | 0 } : null };
+  }
+  setInterval(() => {
+    if (!sondeSynchroOn || typeof TB === 'undefined' || !TB.S) return;
+    const st = typeof ST !== 'undefined' ? ST : {};
+    if ((st.syncMode || 'off') === 'off' && !TB.playing) return;   // rien à suivre quand aucune synchro n'est active
+    const s = syncSnapshot();
+    if (!s) return;
+    syDernier = s;
+    try { STORE.ecrireTexte(SYK, JSON.stringify(s)); } catch (e) { /* stockage plein */ }
+    const src = s.midi ? s.midi.source : '';
+    if (syVu.mode !== s.mode) { note('synchro', 'mode ' + (s.mode || 'off') + ' · ' + (s.role || ''), { bpm: s.bpm, audio: s.audio }); syVu.mode = s.mode; }
+    if (syVu.source !== src) {
+      if (src) note('synchro', 'source MIDI verrouillée · ' + (s.midi.sourceNom || src), { bpm: s.bpm, audio: s.audio });
+      else if (syVu.source) note('synchro', 'source MIDI perdue', { audio: s.audio });
+      syVu.source = src;
+    }
+    if (syVu.lecture !== s.playing) { note('synchro', s.playing ? 'lecture demandée' : 'lecture arrêtée', { bpm: s.bpm, source: src }); syVu.lecture = s.playing; }
+  }, 1000);
+
   // ---------- panneau de RÉGLAGES › DÉVELOPPEUR ----------
   function panel(K) {
     const { h, seg, toast } = UI;
@@ -464,8 +506,13 @@ const DEV = (() => {
       } else if (mode === 'MIDI' && typeof MIDI !== 'undefined') {
         t = 'MIDI · SOURCE ' + (MIDI.syncSource || 'EN ATTENTE')
           + ' · ÂGE DERNIÈRE IMPULSION ' + n(MIDI.syncLockAge, ' ms')
-          + ' · HORLOGE ENVOI ' + (ST.clockOut ? 'OUI' : 'NON') + ' · RÉCEPTION ' + (ST.clockIn ? 'OUI' : 'NON');
+          + ' · HORLOGE ENVOI ' + (ST.clockOut ? 'OUI' : 'NON') + ' · RÉCEPTION ' + (ST.clockIn ? 'OUI' : 'NON')
+          + ' · BPM ' + n(TB.S ? +TB.S.bpm : null) + ' · LECTURE ' + (TB.playing ? 'OUI' : 'NON');
       } else t = mode + ' · AUCUNE SYNCHRO ACTIVE · HORLOGE ENVOI ' + (ST.clockOut ? 'OUI' : 'NON');
+      const sd = syDernier;
+      if (sd) t += '\nSONDE · ' + sd.iso.slice(11, 19) + ' · BPM ' + sd.bpm + ' · LECTURE ' + (sd.playing ? 'OUI' : 'NON')
+        + ' · AUDIO ' + (sd.audio ? sd.audio.mode + ' base ' + sd.audio.baseLatencyMs + ' / sortie ' + sd.audio.outputLatencyMs + ' / retenue ' + sd.audio.latenceRetenueMs + ' ms' : '—')
+        + (sd.midi && sd.midi.source ? ' · SOURCE ' + (sd.midi.sourceNom || sd.midi.source) + ' · ÂGE ' + sd.midi.ageMs + ' ms' : '');
       if (syncDiag.textContent !== t) syncDiag.textContent = t;
     });
     const jl = h('pre', { class: 'dev-res dev-journal' });
@@ -563,6 +610,11 @@ const DEV = (() => {
         h('span', { class: 'rnote' }, 'LE RAPPORT EST AUSSI ENREGISTRÉ TOUT SEUL DANS FICHIERS › SUR MON iPAD › TAMBOUR › TESTS')),
       K.line('SURVEILLANCE', seg(['OUI', 'NON'], surv() ? 0 : 1, (x) => { try { STORE.ecrireTexte(SK, x === 0 ? 'oui' : 'non'); } catch (e) { /* rien */ } if (x === 0) { if (!sonde.start()) toast('SONDE : DÉMARREZ LE SON D’ABORD'); } else if (!busy) sonde.stop(); }), direct,
         h('span', { class: 'rnote' }, 'OUI = LA SONDE TOURNE EN PERMANENCE ET NOTE CHAQUE RETARD DANS LE JOURNAL, MÊME EN JOUANT NORMALEMENT (UN TOUT PETIT PEU DE CALCUL EN PLUS)')),
+      K.line('SONDE SYNCHRO', seg(['OUI', 'NON'], sondeSynchroOn ? 0 : 1, (x) => {
+        sondeSynchroOn = x === 0;
+        try { STORE.ecrireTexte(SYOFF, sondeSynchroOn ? 'oui' : 'non'); } catch (e) { /* rien */ }
+        note('app', 'sonde synchro ' + (sondeSynchroOn ? 'activée' : 'coupée'));
+      }), h('span', { class: 'rnote' }, 'OUI = UN INSTANTANÉ PAR SECONDE DANS LE STOCKAGE LOCAL (tambour5.dev.synchro) : MODE, RÔLE, BPM, LECTURE, beat(), beatAudible(), LATENCES AUDIO, SOURCE MIDI ET COMPTEURS. LISIBLE DEPUIS LE PC PAR USB SANS WEB INSPECTOR ; LES CHANGEMENTS DE SOURCE ET DE LECTURE SONT AUSSI NOTÉS DANS LE JOURNAL (SYNCHRO).')),
       ...(typeof TACTILE !== 'undefined' ? TACTILE.panel(K) : []),
       K.line('SURCOUCHES UI', seg(['OUI', 'NON'], document.documentElement.classList.contains('sans-deco') ? 1 : 0, (x) => {
         const off = x === 1;
