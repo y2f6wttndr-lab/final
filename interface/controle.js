@@ -11,6 +11,11 @@
  *             rstyle:<p> rfull:<p> rpat:<p> preset:<p>:<+1|-1> page:<+1|-1> fxmode reset:<cible>
  * Licence : GPL-3.0 (voir CREDITS.md).
  */
+// [SYNC & MIDI] modèle 4 : LINK, EXT et SYNC OUT par port, sans rôle global.
+// Le repli local LINK TAMBOUR garde son rôle dans sync.repliRole (jamais affiché en LinkKit).
+function syncDefaut() {
+  return { link: false, linkStartStop: true, linkOffsetMs: 0, ext: false, extSource: '', extDelayMs: 0, repliRole: 'master' };
+}
 const ST = {
   tab: 'pistes', sel: 5, smc: 'ecran', page: 0, fxMode: false, seqPots: false,   // [MOTIF] molettes = réglages du séquenceur
   userMute: [0, 0, 0, 0, 0, 0, 0, 0], solo: [0, 0, 0, 0, 0, 0, 0, 0], arm: [0, 0, 0, 0, 0, 0, 0, 0],
@@ -19,15 +24,8 @@ const ST = {
   kbZone: 1, kbZonePage: 0, kbPin: 0, kbCouleur: 'note', auTool: 0, auLay: null, auView: [0, 0, 0, 0, 0, 0, 0, 0], auLane: [null, null, null, null, null, null, null, null],   // auLay = couche d'automation armée {i,k}
   clavSeq: 0, clavSeqPage: 0,   // [SÉQUENCEUR 32 PAS] page CLAVIER du SMC : 0 = clavier 32 notes, 1 = les 32 pas de la piste (page 0 = pas 1–32, 1 = 33–64)
   styles: [], chars: [], smcNames: {}, light: false, autoSmc: true, smcProfile: true, smcSwap: false,
-  // [SYNCHRO] une seule autorité de tempo/transport : 'off' (autonome), 'link' (LINK TAMBOUR) ou
-  // 'midi' (horloge MIDI : le rôle MAÎTRE émet, le rôle ESCLAVE reçoit et suit).
-  syncMode: 'off',
-  // [SYNCHRO · RÔLE] MAÎTRE/ESCLAVE pour LINK (transmis dans les messages de session) et pour MIDI
-  // (MAÎTRE = émet l'horloge MIDI sans suivre l'entrée ; ESCLAVE = suit l'horloge reçue sans émettre).
-  syncRole: 'master',
-  // [MIDI CLOCK] routes d'horloge : émettre (F8/FA/FB/FC) et/ou recevoir. En OFF et LINK elles sont
-  // indépendantes (la réception est comptée puis ignorée) ; en SYNCHRO MIDI le rôle les pilote.
-  clockOut: 0, clockIn: 0,
+  // [SYNC & MIDI] voir syncDefaut() ; les permissions par port vivent dans ST.ctrls[phys].in / .out.
+  sync: syncDefaut(),
   // [TAMPON] préférence commune en échantillons matériels (0 = laisser iOS ; 128/256/512) — le graphe Web Audio est à 48 000 Hz fixe.
   bufferFrames: 256,
   sonsDecoupe: 'auto',   // [LOOP → PADS] découpe du loop en CLAVIER : 'auto' (attaques analysées) ou 2, 4, 8, 16, 32, 64 morceaux égaux
@@ -174,7 +172,7 @@ const CTRL = (() => {
     if (r.kind === 'x') { r.x.set(r.a, v); return; }
     if (r.key === 'bpm') {
       // [SYNCHRO · ESCLAVE] le tempo appartient au maître : aucun BPM local ne doit faire sauter la grille.
-      if (esclaveSynchronise()) { if (typeof UI !== 'undefined' && UI.toast) UI.toast((ST.syncMode === 'midi' ? 'MIDI ESCLAVE · TEMPO COMMANDÉ PAR L’HORLOGE' : 'LINK ESCLAVE · TEMPO COMMANDÉ PAR LE MAÎTRE')); return; }
+      if (esclaveSynchronise()) { if (typeof UI !== 'undefined' && UI.toast) UI.toast(extActive() ? 'HORLOGE EXT · TEMPO COMMANDÉ PAR LA SOURCE' : 'LINK ESCLAVE · TEMPO COMMANDÉ PAR LE MAÎTRE'); return; }
       TB.setBpm(v);
     } else if (r.key === 'shuf') TB.S.pat.shuf = v; else if (r.key === 'grv') TB.S.pat.grv = v; else if (r.key === 'galgo') TB.S.pat.galgo = Math.max(0, Math.min(3, v | 0));
   }
@@ -290,16 +288,17 @@ const CTRL = (() => {
   }
   // ---- actions (boutons) ----
   const held = new Map();
-  // [SYNCHRO · ESCLAVE] Cet iPad reçoit-il son tempo, son départ et son arrêt d'un maître ?
-  // SYNCHRO MIDI : seulement quand une horloge entrante est réellement verrouillée (sinon rien ne pilote).
-  // SYNCHRO LINK : rôle EFFECTIF (un second MAÎTRE qui perd l'élection est bien un esclave) avec un maître présent.
-  // Dans ce cas ses gestes locaux de transport et de tempo sont ignorés : il ne peut ni lancer/arrêter
-  // la lecture, ni imposer un BPM, donc il ne décale jamais son horloge ni celle du maître.
+  // [SYNC & MIDI] Cet iPad reçoit-il son tempo, son départ et son arrêt d'une source ?
+  // EXT : seulement quand l'horloge de la source choisie est réellement verrouillée.
+  // LINK : en LinkKit, tous les pairs sont égaux (aucun verrou local) ; seul le repli local
+  // garde un rôle EFFECTIF (un second MAÎTRE qui perd l'élection est bien un esclave).
+  // Dans ce cas ses gestes locaux de transport et de tempo sont ignorés.
+  const extActive = () => !!(ST.sync && ST.sync.ext);
+  const linkRepliEsclave = () => ST.sync && ST.sync.link && typeof LINK !== 'undefined' && LINK.on && LINK.state
+    && (LINK.moteur == null || LINK.moteur === 'repli') && !!LINK.state.masterId && !LINK.state.master;
   function esclaveSynchronise() {
-    if (ST.syncMode === 'midi') return ST.syncRole === 'slave' && typeof MIDI !== 'undefined' && typeof MIDI.verrouActif === 'function' && MIDI.verrouActif();
-    // Un esclave LINK sans maître (masterId vide) et un maître effectif gardent la main sur leur transport.
-    return ST.syncMode === 'link' && typeof LINK !== 'undefined' && LINK.on && LINK.state
-      && !!LINK.state.masterId && !LINK.state.master;
+    if (extActive()) return typeof MIDI !== 'undefined' && typeof MIDI.verrouActif === 'function' && MIDI.verrouActif();
+    return !!linkRepliEsclave();
   }
   // Commande de transport envoyée par le maître (appelée par LINK) : elle s'applique même sur un esclave,
   // contrairement à un geste local, qui est refusé par fire() ci-dessous.
@@ -314,7 +313,7 @@ const CTRL = (() => {
     const i = r.arg != null && !isNaN(+r.arg) ? +r.arg : ST.sel;
     // [SYNCHRO · ESCLAVE] le départ et l'arrêt appartiennent au maître : un geste local ne fait rien.
       if (on !== false && (r.name === 'play' || r.name === 'playstop' || r.name === 'stop') && esclaveSynchronise()) {
-        if (typeof UI !== 'undefined' && UI.toast) UI.toast((ST.syncMode === 'midi' ? 'MIDI ESCLAVE · DÉPART ET ARRÊT COMMANDÉS PAR L’HORLOGE' : 'LINK ESCLAVE · DÉPART ET ARRÊT COMMANDÉS PAR LE MAÎTRE'));
+        if (typeof UI !== 'undefined' && UI.toast) UI.toast(extActive() ? 'HORLOGE EXT · DÉPART ET ARRÊT COMMANDÉS PAR LA SOURCE' : 'LINK ESCLAVE · DÉPART ET ARRÊT COMMANDÉS PAR LE MAÎTRE');
       emit('state', id); return;
     }
     if (r.x) { r.x.fire(r, on, vel); if (on !== false) { emit('state', id); saveSoon(); } return; }
@@ -569,13 +568,13 @@ const CTRL = (() => {
 
   // ---- sauvegarde de l'interface (le motif et les sons sont sauvés par le moteur) ----
   const KEY = 'tambour5.interface.v1';
-  const SYNC_MODEL = 3;   // modèle « rôles MIDI » : en SYNC MIDI, le rôle pilote clockIn / clockOut
+  const SYNC_MODEL = 4;   // modèle « Live » : LINK, EXT et SYNC OUT par port, sans rôle global
   let saveT = 0;
   function saveSoon() { clearTimeout(saveT); saveT = setTimeout(saveUI, 800); }
   function saveUI() {
     try {
       const o = { sel: ST.sel, smc: ST.smc, smcNames: ST.smcNames, styles: ST.styles, chars: ST.chars, light: ST.light, autoSmc: ST.autoSmc, smcProfile: ST.smcProfile, smcSwap: ST.smcSwap,
-        syncMode: ST.syncMode, syncRole: ST.syncRole, syncModel: SYNC_MODEL, clockOut: ST.clockOut, clockIn: ST.clockIn, bufferFrames: ST.bufferFrames, userMute: ST.userMute, kbZone: ST.kbZone, kbZonePage: ST.kbZonePage, kbPin: ST.kbPin, kbCouleur: ST.kbCouleur, auView: ST.auView, ctrls: ST.ctrls, ledMode: ST.ledMode, ledHold: ST.ledHold, pfxPage: ST.pfxPage, metro: ST.metro, clavSeq: ST.clavSeq, clavSeqPage: ST.clavSeqPage, sonsDecoupe: ST.sonsDecoupe, matPads: ST.matPads, matPage: ST.matPage,
+        sync: ST.sync, syncModel: SYNC_MODEL, bufferFrames: ST.bufferFrames, userMute: ST.userMute, kbZone: ST.kbZone, kbZonePage: ST.kbZonePage, kbPin: ST.kbPin, kbCouleur: ST.kbCouleur, auView: ST.auView, ctrls: ST.ctrls, ledMode: ST.ledMode, ledHold: ST.ledHold, pfxPage: ST.pfxPage, metro: ST.metro, clavSeq: ST.clavSeq, clavSeqPage: ST.clavSeqPage, sonsDecoupe: ST.sonsDecoupe, matPads: ST.matPads, matPage: ST.matPage,
         mpage: ST.mpage, mixBank: ST.mixBank, tips: ST.tips, barBas: ST.barBas, hideT: ST.hideT, projet: ST.projet, ecran: ST.ecran, grille: ST.grille, onde: ST.onde, fxView: ST.fxView, fxEng: ST.fxEng, netOut: ST.netOut, persoId: ST.persoId, knobXY: ST.knobXY, xyA: ST.xyA, xyHold: ST.xyHold, p4mode: ST.p4mode, p4b: ST.p4b, ecranStyle: ST.ecranStyle, ech: ST.ech, kbOct: ST.kbOct, jeu: ST.jeu, netMode: ST.netMode, quatreAuto: ST.quatreAuto, padMirror: ST.padMirror,
         entrees: ST.entrees, veille: ST.veille, facade: ST.facade, fondEcran: ST.fondEcran, cubeCols: ST.cubeCols,   // options SANS MIDI, veille de l'iPad, couleur de façade, fond des écrans, couleurs de l'écran 3D
         fre: ST.fre,                                                  // FREDONNE : entrée micro choisie, rôle, gain, sons appris
@@ -589,47 +588,80 @@ const CTRL = (() => {
       const s = STORE.lireTexte(KEY); if (!s) return false; const o = JSON.parse(s);
       for (const k of ['sel', 'smc', 'smcNames', 'styles', 'chars', 'light', 'autoSmc', 'smcProfile', 'smcSwap', 'userMute', 'kbZone', 'kbZonePage', 'kbPin', 'kbCouleur', 'auView', 'ctrls', 'ledMode', 'ledHold', 'pfxPage', 'metro', 'mpage', 'mixBank', 'tips', 'barBas', 'hideT', 'projet', 'ecran', 'grille', 'onde', 'fxView', 'fxEng', 'netOut', 'persoId', 'knobXY', 'xyA', 'xyHold', 'p4mode', 'p4b', 'p4selAlt', 'ecranStyle', 'ech', 'kbOct', 'jeu', 'netMode', 'quatreAuto', 'entrees', 'veille', 'facade', 'fondEcran', 'cubeCols', 'fre', 'padMirror', 'clavSeq', 'clavSeqPage', 'sonsDecoupe', 'matPads', 'matPage']) if (o[k] != null) ST[k] = o[k];
       if (o.bufferFrames != null && [0, 128, 256, 512].includes(+o.bufferFrames)) ST.bufferFrames = +o.bufferFrames;
-      // [SYNCHRO / MIDI CLOCK] modèle courant (syncModel 3) : SYNCHRO = off | link | midi ; en MIDI le rôle
-      // MAÎTRE/ESCLAVE pilote l'émission/la réception. Migrations :
-      //   'midi-receive' → SYNCHRO midi + ESCLAVE (reçoit) ; 'midi-send' → SYNCHRO midi + MAÎTRE (émet) ;
-      //   ancien 'midi' (sans syncModel) → ESCLAVE si clockIn, sinon MAÎTRE si clockOut ;
-      //   sauvegarde sans syncMode → clockIn > 0 = ESCLAVE, sinon LINK s'il était actif, sinon off.
-      ST.clockOut = o.clockOut ? 1 : 0;
-      ST.clockIn = o.clockIn ? 1 : 0;
-      const nouveauModele = o.syncModel === SYNC_MODEL;
-      const roleLien = o.syncRole === 'slave' || o.syncRole === 'master' ? o.syncRole
-        : o.linkRole === 'esclave' ? 'slave' : 'master';
-      if (nouveauModele && modeSynchroValide(o.syncMode)) {
-        ST.syncMode = o.syncMode;
-        ST.syncRole = o.syncRole === 'slave' ? 'slave' : 'master';
-      } else if (o.syncMode === 'midi-receive') {
-        ST.syncMode = 'midi'; ST.syncRole = 'slave'; ST.clockIn = 1; ST.clockOut = 0; saveSoon();
-      } else if (o.syncMode === 'midi-send') {
-        ST.syncMode = 'midi'; ST.syncRole = 'master'; ST.clockIn = 0; ST.clockOut = 1; saveSoon();
-      } else if (o.syncMode === 'midi') {
-        ST.syncMode = 'midi';
-        ST.syncRole = ST.clockIn ? 'slave' : ST.clockOut ? 'master' : 'slave';
-        ST.clockIn = ST.syncRole === 'slave' ? 1 : 0;
-        ST.clockOut = ST.syncRole === 'master' ? 1 : 0;
-        saveSoon();
-      } else if (modeSynchroValide(o.syncMode)) {
-        ST.syncMode = o.syncMode;
-        ST.syncRole = roleLien;
+      // [SYNC & MIDI] modèle 4 : LINK, EXT et SYNC OUT par port, sans rôle global.
+      // Migrations : 'midi-receive' → EXT armé (source à choisir) ; 'midi-send' → SYNC OUT sur les
+      // sorties connues ; ancien 'midi' → EXT si clockIn, sinon SYNC OUT si clockOut ;
+      // OFF/LINK → LINK + les routes d'horloge indépendantes deviennent des permissions par port.
+      const S = syncDefaut();
+      const C = ST.ctrls && typeof ST.ctrls === 'object' ? ST.ctrls : (ST.ctrls = {});
+      const normaliserPorts = (legacyIn, legacyOut) => {
+        for (const k of Object.keys(C)) {
+          const c = C[k]; if (!c || typeof c !== 'object') continue;
+          if (c.in && typeof c.in === 'object' && c.out && typeof c.out === 'object') {
+            if (!Number.isFinite(+c.out.clockDelayMs)) c.out.clockDelayMs = 0;
+            continue;
+          }
+          const on = c.on !== 0;
+          const dir = c.dir === 'in' || c.dir === 'out' ? c.dir : 'both';
+          const entree = on && dir !== 'out', sortie = on && dir !== 'in';
+          const virtuel = c.jouer != null;
+          c.in = { track: entree && (!virtuel || !!c.jouer), sync: entree && !!legacyIn, remote: entree };
+          c.out = { track: sortie, sync: sortie && !!legacyOut, remote: sortie, clockDelayMs: 0 };
+          delete c.on; delete c.dir;
+        }
+      };
+      if (o.syncModel === SYNC_MODEL && o.sync && typeof o.sync === 'object') {
+        Object.assign(S, o.sync);
+        S.link = !!S.link; S.ext = !!S.ext;
+        S.extSource = typeof S.extSource === 'string' ? S.extSource : '';
+        S.linkStartStop = S.linkStartStop !== false;
+        S.linkOffsetMs = Math.max(-200, Math.min(200, Math.round(+S.linkOffsetMs || 0)));
+        S.extDelayMs = Math.max(-200, Math.min(200, Math.round(+S.extDelayMs || 0)));
+        S.repliRole = S.repliRole === 'slave' ? 'slave' : 'master';
+        normaliserPorts(false, false);
       } else {
-        let linkActif = null;
+        let legacyIn = o.clockIn ? 1 : 0, legacyOut = o.clockOut ? 1 : 0;
+        const roleLien = o.syncRole === 'slave' || o.syncRole === 'master' ? o.syncRole
+          : o.linkRole === 'esclave' ? 'slave' : 'master';
+        let mode = 'off', role = roleLien;
+        if (o.syncModel === 3 && modeSynchroValide(o.syncMode)) {
+          mode = o.syncMode; role = o.syncRole === 'slave' ? 'slave' : 'master';
+        } else if (o.syncMode === 'midi-receive') {
+          mode = 'midi'; role = 'slave'; legacyIn = 1; legacyOut = 0;
+        } else if (o.syncMode === 'midi-send') {
+          mode = 'midi'; role = 'master'; legacyIn = 0; legacyOut = 1;
+        } else if (o.syncMode === 'midi') {
+          mode = 'midi'; role = legacyIn ? 'slave' : legacyOut ? 'master' : 'slave';
+          legacyIn = role === 'slave' ? 1 : 0; legacyOut = role === 'master' ? 1 : 0;
+        } else if (modeSynchroValide(o.syncMode)) {
+          mode = o.syncMode; role = roleLien;
+        } else {
+          let linkActif = null;
+          try {
+            const lk = STORE.lireTexte('tambour5.link');
+            if (lk) { const l = JSON.parse(lk); if (l && l.on === false) linkActif = false; else if (l) linkActif = true; }
+          } catch (e) { /* réglage LINK illisible : comportement d'avant, LINK allumé */ }
+          if (legacyIn) { mode = 'midi'; role = 'slave'; legacyOut = 0; }
+          else { mode = linkActif !== false ? 'link' : 'off'; role = roleLien; }
+        }
+        if (mode === 'midi') {
+          legacyIn = role === 'slave' ? 1 : 0;
+          legacyOut = role === 'master' ? 1 : 0;
+        }
+        S.link = mode === 'link';
+        S.ext = mode === 'midi' && role === 'slave';
+        S.repliRole = role === 'slave' ? 'slave' : 'master';
         try {
-          const lk = STORE.lireTexte('tambour5.link');
-          if (lk) { const l = JSON.parse(lk); if (l && l.on === false) linkActif = false; else if (l) linkActif = true; }
-        } catch (e) { /* réglage LINK illisible : comportement d'avant, LINK allumé */ }
-        if (ST.clockIn) { ST.syncMode = 'midi'; ST.syncRole = 'slave'; ST.clockOut = 0; }
-        else { ST.syncMode = linkActif !== false ? 'link' : 'off'; ST.syncRole = roleLien; }
+          const lk = JSON.parse(STORE.lireTexte('tambour5.link') || '{}');
+          if (lk && lk.ss === true) S.linkStartStop = true;
+          else if (lk && lk.ss === false) S.linkStartStop = false;
+          if (lk && Number.isFinite(+lk.offset)) S.linkOffsetMs = Math.max(-200, Math.min(200, Math.round(+lk.offset)));
+        } catch (e) { /* réglage LINK illisible */ }
+        try { S.extDelayMs = Math.max(-200, Math.min(200, Math.round(+STORE.lireTexte('tambour5.midiOffset') || 0))); } catch (e) { /* stockage absent */ }
+        normaliserPorts(legacyIn, legacyOut);
         saveSoon();   // après l'import des affectations MIDI, plus bas dans cette même fonction
       }
-      // En SYNCHRO MIDI, le rôle est l'unique autorité de la route d'horloge : MAÎTRE émet, ESCLAVE reçoit.
-      if (ST.syncMode === 'midi') {
-        ST.clockIn = ST.syncRole === 'slave' ? 1 : 0;
-        ST.clockOut = ST.syncRole === 'master' ? 1 : 0;
-      }
+      ST.sync = S;
       // [ROTATION] une seule fois : les copies installées avant la rotation automatique gardaient p4mode 'oui'
       // (portrait forcé, y compris à plat). On repasse ce réglage en AUTO pour que l'iPad puisse pivoter ;
       // ensuite le choix de l'utilisateur (AUTO / TOUJOURS / JAMAIS) reste tel quel.

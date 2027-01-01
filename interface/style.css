@@ -294,6 +294,35 @@ canvas.spark { flex: 1 1 auto; min-width: 0; height: 14px; position: relative; f
 .midi-app-ctl { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 5px; }
 .midi-appareil.coupe { border-style: dashed; opacity: .55; }
 .midi-appareil.coupe .midi-app-nom b { text-decoration: line-through; }
+/* [SYNC & MIDI] page unifiée : barre de transport collante, bloc TEMPO, ports TRACK/SYNC/REMOTE */
+.sync-bar { position: sticky; top: -18px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; margin: -8px 0 8px; background: var(--fond-dalle); border: 1px solid rgba(var(--amb-rgb), .35); border-radius: 4px; box-shadow: 0 2px 6px rgba(0, 0, 0, .35); }
+.sync-chip { font: 700 12px var(--lbl); letter-spacing: .08em; color: rgba(242, 194, 122, .45); border: 1px solid rgba(var(--amb-rgb), .25); padding: 3px 8px; border-radius: 3px; }
+.sync-chip.on { color: #170F06; background: var(--amb); border-color: var(--amb); text-shadow: none; }
+.sync-chip b { font: 400 12px var(--lcd); font-weight: 400; }
+.sync-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #3b2a12; vertical-align: middle; }
+.sync-dot.on { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
+.sync-bpm { margin-left: auto; font: 400 14px var(--lcd); color: var(--amb); text-shadow: 0 0 5px rgba(var(--amb-rgb), .55); }
+.sync-actw { display: flex; align-items: center; gap: 4px; font: 700 10px var(--lbl); letter-spacing: .08em; color: #F2C27A; }
+.sync-act { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #3b2a12; }
+.sync-act.on { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
+.sync-etat { margin: 0 0 8px; font: 400 12px var(--lcd); color: var(--amb); text-shadow: 0 0 5px rgba(var(--amb-rgb), .55); }
+.sync-titre-s { margin: 12px 0 4px; font: 700 11px var(--lbl); letter-spacing: .14em; color: #F2C27A; }
+.sync-sources { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sync-offset { display: flex; align-items: center; gap: 8px; flex: 1 1 320px; min-width: 240px; }
+.sync-delay { display: flex; align-items: center; gap: 6px; }
+.sync-na { font: 400 11px var(--lbl); color: rgba(242, 194, 122, .45); }
+.sync-chk { opacity: .55; }
+.sync-chk.on { opacity: 1; }
+.sync-aide { display: flex; align-items: flex-start; gap: 8px; margin: 2px 0 8px; }
+.sync-aide-t { display: none; font: 400 12px/1.4 var(--lbl); color: rgba(242, 194, 122, .8); }
+.sync-aide-t.ouvert { display: inline; }
+.sync-q { min-width: 26px; padding: 2px 6px; }
+.sync-sub { margin: 8px 0; padding: 8px 10px; border: 1px dashed rgba(var(--amb-rgb), .3); border-radius: 4px; }
+.sync-sub-t { margin-bottom: 4px; font: 700 11px var(--lbl); letter-spacing: .12em; color: #F2C27A; }
+.sync-ports .midi-entete, .sync-ports .midi-appareil { grid-template-columns: minmax(0, 1fr) minmax(220px, auto) 110px; gap: 8px; }
+.sync-ctl-wrap { display: flex; flex-direction: column; gap: 4px; }
+.sync-ctl { margin-top: 0; }
+.sync-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
 .maps { display: flex; flex-direction: column; margin-top: 8px; }
 .mrow { display: grid; grid-template-columns: 250px 1fr 104px 96px 64px 40px; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(var(--amb-rgb),.12); font: 400 12px var(--lcd); color: var(--amb); }
 .mrow.mh { font: 700 11px var(--lbl); color: #F2C27A; letter-spacing: .1em; }
@@ -1177,6 +1206,13 @@ html.p4 .p4-reg-box .midi-meta { font-size: 7px; }
 html.p4 .p4-reg-box .midi-nb { min-width: 20px; font-size: 9px; }
 html.p4 .p4-reg-box .midi-led { width: 7px; height: 7px; }
 html.p4 .p4-reg-box .midi-act { gap: 3px; }
+html.p4 .p4-reg-box .sync-bar { gap: 4px; padding: 2px 4px; margin-bottom: 4px; }
+html.p4 .p4-reg-box .sync-chip { font-size: 8px; padding: 1px 4px; }
+html.p4 .p4-reg-box .sync-bpm { font-size: 9px; }
+html.p4 .p4-reg-box .sync-offset { min-width: 0; gap: 4px; }
+html.p4 .p4-reg-box .sync-ports .midi-entete, html.p4 .p4-reg-box .sync-ports .midi-appareil { grid-template-columns: minmax(0, 1fr) minmax(90px, auto) 36px; gap: 3px; }
+html.p4 .p4-reg-box .sync-ports .sync-chk { padding: 1px 3px; min-height: 18px; font-size: 7px; }
+html.p4 .p4-reg-box .sync-ports .sync-delay { display: none; }
 /* page ÉDITION en portrait : la forme d'onde et les automatisations prennent l'écran de la matrice */
 .p4-edit-box, .p4-fx-box { display: none; position: relative; flex: 1; min-height: 0; }
 html.p4 .scr.pistes.pg-edit .p4-edit-box { display: block; }

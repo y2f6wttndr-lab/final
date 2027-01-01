@@ -4,10 +4,10 @@
  * TAMBOUR BATTERIE — Ableton Link via LinkKit (pont natif TambourNatif).
  *
  * On exécute la VRAIE interface/ui-link.js avec un faux pont natif LinkKit :
- * tempo suivi et commité seulement quand il change ici, lecture/arrêt partagés,
- * correction de phase bornée, état natif exposé, et rôle MAÎTRE/ESCLAVE.
- * Le LINK TAMBOUR local garde ses propres bancs (outils/tester-link-tambour.js) :
- * il sert de repli quand LinkKit n'est pas exposé par le pont.
+ * tempo suivi et publié seulement quand il change localement, lecture/arrêt partagés,
+ * correction de phase bornée, état natif exposé. LinkKit n'a pas de maître : tous les
+ * pairs sont égaux ; le rôle MAÎTRE/ESCLAVE n'existe que dans le repli LINK TAMBOUR local
+ * (outils/tester-link-tambour.js).
  *
  * Usage : node outils/tester-link-linkkit.js
  */
@@ -53,7 +53,7 @@ const TB = {
   },
   sync: { set() {} }
 };
-const ST = { syncMode: 'link', syncRole: 'master' };
+const ST = { sync: { link: true, linkStartStop: true, linkOffsetMs: 0, ext: false, extSource: '', extDelayMs: 0, repliRole: 'master' } };
 const CTRL = {
   fire(nom) { if (nom === 'play') TB.play(); else if (nom === 'stop') TB.stop(); },
   transportDistant(play) { if (play) TB.play(); else TB.stop(); },
@@ -74,17 +74,17 @@ vm.runInContext(src + '\n;globalThis.__LINK = LINK;', ctx, { filename: 'ui-link.
   assert.strictEqual(LINK.available, true, 'LinkKit doit être détecté dans le pont natif');
   assert.strictEqual(LINK.on, false, 'LINK démarre arrêté tant que la synchro ne l’a pas activé');
 
-  // ---- MAÎTRE ----
-  ST.syncRole = 'master';
+  // ---- Activation avec des pairs déjà présents : on adopte la session ----
   assert.strictEqual(await LINK.setEnabled(true), true, 'activation LinkKit');
   assert.strictEqual(LINK.on, true, 'LinkKit activé');
   assert.strictEqual(LINK.state.peers, 2, 'deux appareils dans la session');
-  assert.strictEqual(LINK.state.master, true, 'le rôle MAÎTRE est exposé à l’interface');
-  assert.strictEqual(LINK.state.masterId, '', 'un maître n’attend pas de maître');
+  assert.strictEqual(LINK.state.master, false, 'LinkKit n’expose pas de rôle maître');
+  assert.strictEqual(LINK.state.masterId, '', 'aucun maître simulé en LinkKit');
+  assert.strictEqual(LINK.state.role, '', 'aucun rôle en LinkKit');
   assert.strictEqual(appels.enable[0].on, true, 'ABLLinkSetActive(true)');
   assert.strictEqual(appels.setEnabled[0].on, true, 'interrupteur Link de LinkKit allumé');
   assert.strictEqual(appels.startStop[0].on, true, 'lecture/arrêt partagés activés');
-  assert.deepStrictEqual(appels.tempo, [120], 'le tempo initial est publié une fois');
+  assert.deepStrictEqual(appels.tempo, [], 'avec des pairs, on adopte le tempo de la session sans le republier');
   assert.deepStrictEqual(appels.playing, [], 'aucun ordre de transport inutile au démarrage');
 
   // Tempo venant d'un autre appareil : suivi local, PAS de renvoi vers Link.
@@ -92,13 +92,13 @@ vm.runInContext(src + '\n;globalThis.__LINK = LINK;', ctx, { filename: 'ui-link.
   session.tempo = 180;
   await LINK.tick();
   assert.strictEqual(TB.S.bpm, 180, 'le tempo Link est suivi');
-  assert.deepStrictEqual(appels.tempo, [120], 'le tempo reçu n’est pas ré-émis');
+  assert.deepStrictEqual(appels.tempo, [], 'le tempo reçu n’est pas ré-émis');
   assert.strictEqual(LINK.state.tempo, 180);
 
-  // Tempo changé ici (action locale) : il part vers Link.
+  // Tempo changé ici : il part vers Link (tout pair peut le faire).
   TB.S.bpm = 140;
   await LINK.tick();
-  assert.deepStrictEqual(appels.tempo, [120, 140], 'un changement local est publié');
+  assert.deepStrictEqual(appels.tempo, [140], 'un changement local est publié');
   assert.strictEqual(session.tempo, 140);
 
   // Lecture lancée par un autre appareil : TAMBOUR démarre.
@@ -123,10 +123,10 @@ vm.runInContext(src + '\n;globalThis.__LINK = LINK;', ctx, { filename: 'ui-link.
   await LINK.tick();
   assert.strictEqual(log.shifts.length, 0, 'aucune correction dans la zone morte');
 
-  // Un geste local du MAÎTRE part vers la session.
+  // Un geste local part vers la session (sans rôle privilégié).
   TB.playing = false;
   await LINK.tick();
-  assert.deepStrictEqual(appels.playing, [false], 'l’arrêt local du maître est publié');
+  assert.deepStrictEqual(appels.playing, [false], 'l’arrêt local est publié');
   assert.strictEqual(session.playing, false);
 
   // Départ puis arrêt venus d'un autre appareil.
@@ -146,46 +146,39 @@ vm.runInContext(src + '\n;globalThis.__LINK = LINK;', ctx, { filename: 'ui-link.
   assert.strictEqual(appels.setEnabled[appels.setEnabled.length - 1].on, false, 'interrupteur Link de LinkKit éteint');
   assert.strictEqual(appels.enable[appels.enable.length - 1].on, false, 'session Link désactivée');
 
-  // ---- ESCLAVE ----
-  ST.syncRole = 'slave';
+  // ---- Réactivation avec une session qui joue : tous pairs égaux, on adopte ----
   session.tempo = 100;
-  session.playing = false;
-  await LINK.setEnabled(true);
-  assert.strictEqual(LINK.on, true, 'LinkKit réactivé pour l’esclave');
-  assert.strictEqual(LINK.state.master, false, 'l’esclave n’est pas maître');
-  assert.strictEqual(LINK.state.masterId, 'ableton-link', 'l’esclave voit un maître présent');
-  const envoisTempo = appels.tempo.length;
-  const envoisJeu = appels.playing.length;
-  assert.strictEqual(TB.S.bpm, 100, 'l’esclave reçoit le tempo de la session');
+  session.playing = true;
+  maintenant += 1000;
+  const tempoAvant = appels.tempo.length, jeuAvant = appels.playing.length;
+  assert.strictEqual(await LINK.setEnabled(true), true, 'LinkKit réactivé');
+  assert.strictEqual(TB.S.bpm, 100, 'activation : le tempo de la session est adopté');
+  assert.strictEqual(TB.playing, true, 'activation : l’état de lecture de la session est adopté');
+  assert.strictEqual(appels.tempo.length, tempoAvant, 'activation : le tempo local n’écrase pas la session');
+  assert.strictEqual(appels.playing.length, jeuAvant, 'activation : aucun ordre de lecture n’est renvoyé');
+  assert.strictEqual(LINK.state.master, false, 'toujours aucun rôle maître en LinkKit');
+  assert.strictEqual(LINK.state.masterId, '');
 
-  // Un tempo local de l'esclave n'est jamais envoyé ; la session reprend la main.
+  // Un « ancien esclave » peut désormais changer le tempo et le transport.
   TB.S.bpm = 150;
   await LINK.tick();
-  assert.strictEqual(appels.tempo.length, envoisTempo, 'l’esclave n’envoie pas son tempo local');
-  assert.strictEqual(TB.S.bpm, 100, 'l’esclave suit le tempo de la session');
-
-  // La lecture vient de la session, pas d'un geste local de l'esclave.
-  const lecturesAvant = log.plays;
-  session.playing = true;
-  await LINK.tick();
-  assert.strictEqual(TB.playing, true, 'l’esclave suit le départ de la session');
-  assert.strictEqual(log.plays, lecturesAvant + 1, 'un seul départ appliqué');
-  assert.strictEqual(appels.playing.length, envoisJeu, 'l’esclave n’envoie pas de départ');
-
-  // Même un geste local ne peut pas arrêter l'esclave : la session le remet en lecture.
+  assert.strictEqual(appels.tempo[appels.tempo.length - 1], 150, 'tout pair publie son tempo local');
   TB.playing = false;
   await LINK.tick();
-  assert.strictEqual(appels.playing.length, envoisJeu, 'aucun ordre local envoyé par l’esclave');
-  assert.strictEqual(TB.playing, true, 'l’esclave est ramené à l’état de la session');
+  assert.strictEqual(appels.playing[appels.playing.length - 1], false, 'tout pair publie son transport local');
 
-  // Arrêt venu de la session.
-  session.playing = false;
+  // Start/Stop partagé coupé : le transport local ne part plus.
+  ST.sync.linkStartStop = false;
+  await LINK.setStartStop(false);
+  assert.strictEqual(appels.startStop[appels.startStop.length - 1].on, false, 'Start/Stop partagé coupé');
+  const jeuAvant2 = appels.playing.length;
+  TB.playing = true;
   await LINK.tick();
-  assert.strictEqual(TB.playing, false, 'l’esclave suit l’arrêt de la session');
+  assert.strictEqual(appels.playing.length, jeuAvant2, 'sans Start/Stop partagé, aucun ordre de transport ne part');
 
   // Le panneau officiel LinkKit est accessible.
   assert.strictEqual(await LINK.openSettings(), true, 'ouverture du panneau LinkKit');
   assert.strictEqual(appels.settings.length, 1, 'le panneau officiel est demandé une fois');
 
-  console.log('✓ LINK LinkKit : rôles MAÎTRE/ESCLAVE, tempo, lecture/arrêt partagés, phase bornée, beat de rendu exposé');
+  console.log('✓ LINK LinkKit : pairs égaux, tempo et transport publiés par tout pair, adoption à l’activation, phase bornée');
 })().catch((e) => { console.error(e); process.exit(1); });

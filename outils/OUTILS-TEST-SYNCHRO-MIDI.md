@@ -12,6 +12,13 @@ Les deux outils principaux (`sonde-midi-pi.py`, `mesure-envoi-reception.py`) son
 `outils/`. Le lecteur USB et l'émetteur AppleMIDI minimal sont dans `.dsh-tmp-tools/`
 (fichiers temporaires, non versionnés).
 
+> **Modèle SYNC & MIDI v4 (branche `upgrade/sync-midi-v4`)** : la page RÉGLAGES › SYNC & MIDI
+> remplace les anciennes pages SYNCHRO et MIDI. Une entrée d'horloge n'est suivie que si sa case
+> SYNC est cochée **et** si elle est choisie comme SOURCE ; après migration d'un ancien esclave
+> MIDI, EXT est armé mais la source reste à choisir une fois. Les sorties SYNC sont des cases par
+> port (`out.sync`), indépendantes de l'autorité de tempo. Les clés de sonde `mode`, `role`,
+> `clockIn`, `clockOut` restent exposées en valeurs dérivées pour les outils ci-dessous.
+
 ---
 
 ## Vue d'ensemble

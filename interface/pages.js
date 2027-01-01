@@ -479,7 +479,7 @@ const PAGES = (() => {
     { l: 'TRANSP. 0', on: () => !!TB.transpose.get(), a: () => fire('transp:0') },
     { l: 'PANIQUE', a: () => { MIDI.panic(); toast('TOUTES LES NOTES SONT COUPÉES'); } },
     { l: 'AUDIO', on: () => ST.regSection === 'audio', a: () => regOpen('audio') },
-    { l: 'MIDI', on: () => ST.regSection === 'midi', a: () => regOpen('midi') }];
+    { l: 'SYNC', on: () => ST.regSection === 'sync' || ST.regSection === 'midi', a: () => regOpen('sync') }];
   const RV = [['bpm', 'TEMPO'], ['shuf', 'SHUFFLE'], ['grv', 'GROOVE'], ['fx:mst.vol', 'VOLUME'], ['fx:rev.ret', 'RÉVERB'], ['fx:bbd.ret', 'DELAY'], ['fx:mst.drive', 'DRIVE'], [null, 'TRANSPOSER']];
   // [PETITS ÉCRANS] TRANSPOSER est relatif dans la table du V-pot SMC (V.d, trois crans par demi-ton).
   // On l'expose aussi comme réglage continu −24…+24 pour que la molette de la souris et le glisser

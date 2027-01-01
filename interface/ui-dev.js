@@ -460,8 +460,14 @@ const DEV = (() => {
     const ba = typeof tr.beatAudible === 'function' ? tr.beatAudible() : null;
     const m = typeof MIDI !== 'undefined' ? MIDI : null;
     const st = typeof ST !== 'undefined' ? ST : {};
+    const sy = st.sync || {};
+    const mode = sy.link ? 'link' : sy.ext ? 'midi' : 'off';
+    const role = sy.ext ? 'slave' : (sy.repliRole === 'slave' ? 'slave' : 'master');
+    const outSync = m ? (m.devices || []).some((d) => d.out && d.out.sync) : false;
     return { t: Date.now(), iso: new Date().toISOString(),
-      mode: st.syncMode || '', role: st.syncRole || '', clockIn: st.clockIn ? 1 : 0, clockOut: st.clockOut ? 1 : 0,
+      mode, role, clockIn: sy.ext ? 1 : 0, clockOut: outSync ? 1 : 0,
+      sync: { link: !!sy.link, ext: !!sy.ext, extSource: sy.extSource || '', linkStartStop: sy.linkStartStop !== false,
+        linkOffsetMs: +sy.linkOffsetMs || 0, extDelayMs: +sy.extDelayMs || 0, repliRole: sy.repliRole || 'master' },
       bpm: +TB.S.bpm, playing: !!TB.playing, beat: bt, beatAudible: ba, audio: at,
       profil: (typeof UI !== 'undefined' && UI.audioProfil) ? { choix: UI.audioProfil.choix, variante: UI.audioProfil.variante, version: UI.audioProfil.version, modele: UI.audioProfil.modele } : null,
       midi: m ? { actif: !!m.actif, source: m.syncSource || '', sourceNom: m.syncSourceName || '',
@@ -472,7 +478,8 @@ const DEV = (() => {
   setInterval(() => {
     if (!sondeSynchroOn || typeof TB === 'undefined' || !TB.S) return;
     const st = typeof ST !== 'undefined' ? ST : {};
-    if ((st.syncMode || 'off') === 'off' && !TB.playing) return;   // rien à suivre quand aucune synchro n'est active
+    const sy = st.sync || {};
+    if (!sy.link && !sy.ext && !TB.playing) return;   // rien à suivre quand aucune autorité de tempo n'est active
     const s = syncSnapshot();
     if (!s) return;
     syDernier = s;
@@ -513,6 +520,8 @@ const DEV = (() => {
     K.live(() => {
       const mode = typeof SYNCHRO !== 'undefined' ? SYNCHRO.label : 'OFF';
       const n = (v, u, d) => Number.isFinite(v) ? (Number.isInteger(v) ? v : v.toFixed(d == null ? 1 : d)) + u : '—';
+      const sy = ST.sync || {};
+      const outs = (typeof MIDI !== 'undefined' ? (MIDI.devices || []) : []).filter((d) => d.out && d.out.sync).map((d) => d.name);
       let t;
       if (mode === 'LINK' && typeof LINK !== 'undefined') {
         const d = LINK.diag;
@@ -520,12 +529,13 @@ const DEV = (() => {
           + ' · RTT ' + n(d.rttMs, ' ms') + ' · DÉCALAGE HORLOGE ' + n(d.clockMs, ' ms')
           + ' · ÉCART DE PHASE ' + n(d.phaseMs, ' ms') + ' · RECONNEXIONS ' + d.reconnections
           + ' · REJETÉS ' + d.rejected + ' (DOUBLONS ' + d.duplicates + ', ANCIENS ' + d.outOfOrder + ')';
-      } else if (mode === 'MIDI' && typeof MIDI !== 'undefined') {
-        t = 'MIDI · SOURCE ' + (MIDI.syncSource || 'EN ATTENTE')
+      } else if (mode === 'EXT' && typeof MIDI !== 'undefined') {
+        t = 'EXT · SOURCE ' + (MIDI.syncSource || sy.extSource || 'NON CHOISIE')
+          + (MIDI.syncSourceName ? ' (' + MIDI.syncSourceName + ')' : '')
           + ' · ÂGE DERNIÈRE IMPULSION ' + n(MIDI.syncLockAge, ' ms')
-          + ' · HORLOGE ENVOI ' + (ST.clockOut ? 'OUI' : 'NON') + ' · RÉCEPTION ' + (ST.clockIn ? 'OUI' : 'NON')
+          + ' · SYNC OUT ' + (outs.length ? outs.join(', ') : 'AUCUN')
           + ' · BPM ' + n(TB.S ? +TB.S.bpm : null) + ' · LECTURE ' + (TB.playing ? 'OUI' : 'NON');
-      } else t = mode + ' · AUCUNE SYNCHRO ACTIVE · HORLOGE ENVOI ' + (ST.clockOut ? 'OUI' : 'NON');
+      } else t = mode + ' · AUCUNE AUTORITÉ DE TEMPO' + (outs.length ? ' · SYNC OUT ' + outs.join(', ') : ' · SYNC OUT AUCUN');
       const sd = syDernier;
       if (sd) t += '\nSONDE · ' + sd.iso.slice(11, 19) + ' · BPM ' + sd.bpm + ' · LECTURE ' + (sd.playing ? 'OUI' : 'NON')
         + ' · AUDIO ' + (sd.audio ? sd.audio.mode + ' base ' + sd.audio.baseLatencyMs + ' / sortie ' + sd.audio.outputLatencyMs + ' / retenue ' + sd.audio.latenceRetenueMs + ' ms' : '—')

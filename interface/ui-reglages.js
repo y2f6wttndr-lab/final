@@ -4,10 +4,10 @@
 const REG = (() => {
   'use strict';
   const { h, key, press, drag, pop, pbtn, seg, toast } = UI;
-  // [ÉCRAN RÉGLAGES] les quatorze sections — dont DÉVELOPPEUR et AIDE — doivent tenir dans la
+  // [ÉCRAN RÉGLAGES] les treize sections — dont DÉVELOPPEUR et AIDE — doivent tenir dans la
   // hauteur utile de l'appareil (820 px, marges et barre du haut déduites), sans sortir de l'écran.
-  const SECTIONS = [['role', 'RÔLE'], ['sauvegarde', 'SAUVEGARDE'], ['skin', 'APPARENCE'], ['sync', 'SYNCHRO'], ['audio', 'AUDIO'], ['midi', 'MIDI'], ['learn', 'AFFECTATIONS'], ['pages', 'PAGES SMC'], ['mapping', 'MAPPING'], ['memoire', 'MÉMOIRE'], ['manettes', 'MANETTES'], ['emp16', 'EMP-16'], ['dev', 'DÉVELOPPEUR'], ['aide', 'AIDE']];
-  let body = null, live = [], cur = null, rev = -1;
+  const SECTIONS = [['role', 'RÔLE'], ['sauvegarde', 'SAUVEGARDE'], ['skin', 'APPARENCE'], ['sync', 'SYNC & MIDI'], ['audio', 'AUDIO'], ['learn', 'AFFECTATIONS'], ['pages', 'PAGES SMC'], ['mapping', 'MAPPING'], ['memoire', 'MÉMOIRE'], ['manettes', 'MANETTES'], ['emp16', 'EMP-16'], ['dev', 'DÉVELOPPEUR'], ['aide', 'AIDE']];
+  let body = null, live = [], cur = null, rev = -1, revSync = false;
   const keys = {};
   // [VERSIONS RYTHME / SYNTHÉ] ces rôles à liste blanche de sons n'ont pas le module DJ :
   // l'interrupteur MODULE DJ (OUI / NON) ne leur est pas proposé.
@@ -192,157 +192,211 @@ const REG = (() => {
       if (typeof COLORS !== 'undefined') out.push(...COLORS.panel({ line }));
       return out;
     },
-    // [SYNCHRO] l'autorité de tempo/transport : OFF · LINK · MIDI. En LINK et en MIDI, le rôle MAÎTRE/ESCLAVE
-    // décide ; en MIDI le MAÎTRE émet l'horloge, l'ESCLAVE la reçoit et la suit.
-    // Hors SYNCHRO MIDI (OFF/LINK), l'horloge MIDI envoi/réception reste une route indépendante.
+    // [SYNC & MIDI] une seule page : TEMPO (LINK / EXT), PORTS MIDI (TRACK / SYNC / REMOTE),
+    // PANIQUE et AFFECTATIONS. Principe : pas de rôle global ; LINK et EXT exclusifs ; SYNC OUT par port.
     sync() {
-      const st = h('span', { class: 'rtxt' }), ap = h('span', { class: 'rtxt' }), clk = h('span', { class: 'rtxt' }), envoi = h('span', { class: 'rtxt' }, '—'), audioLk = h('span', { class: 'rtxt' }, '—');
-      let modeBusy = false, roleBusy = false;
-      const setSel = (el, k) => { [...el.children].forEach((c, i) => c.classList.toggle('on', i === k)); };
-      const roleDe = () => (ST.syncRole === 'slave' ? 'slave' : 'master');
-      const MODES = ['off', 'link', 'midi'];
-      const modeSeg = seg(['OFF', 'LINK', 'MIDI'], Math.max(0, MODES.indexOf(ST.syncMode)), async (v) => {
-        modeBusy = true;
-        if (!(await SYNCHRO.setMode(MODES[v]))) toast((SYNCHRO.error || 'CHANGEMENT DE MODE IMPOSSIBLE').toUpperCase());
-        modeBusy = false; open('sync');
-      });
-      const roleSeg = seg(['MAÎTRE', 'ESCLAVE'], roleDe() === 'slave' ? 1 : 0, async (v) => {
-        roleBusy = true;
-        if (!(await SYNCHRO.setRole(v ? 'slave' : 'master'))) toast((SYNCHRO.error || 'CHANGEMENT DE RÔLE IMPOSSIBLE').toUpperCase());
-        roleBusy = false; open('sync');
-      });
-      const linkSettingsBtn = btn('OUVRIR LES RÉGLAGES LINKKIT', async () => {
-        const ok = await LINK.openSettings();
-        if (!ok) toast((LINK.err || 'RÉGLAGES LINKKIT INDISPONIBLES').toUpperCase());
-      });
-      // [MIDI CLOCK] émission et réception : routes indépendantes de la SYNCHRO (jamais de canal pour l'horloge).
-      const clkOutSeg = seg(['NON', 'OUI'], ST.clockOut ? 1 : 0, (v) => {
-        ST.clockOut = v ? 1 : 0;
-        try { CTRL.saveUI(); } catch (e) { /* rien */ }
-        try { if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh(!ST.clockOut); } catch (e) { /* rien */ }
-        try { CTRL.emit('sync'); } catch (e) { /* rien */ }
-        open('sync');
-      });
-      const clkInSeg = seg(['NON', 'OUI'], ST.clockIn ? 1 : 0, (v) => {
-        ST.clockIn = v ? 1 : 0;
-        try { CTRL.saveUI(); } catch (e) { /* rien */ }
-        try { if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi(); } catch (e) { /* rien */ }
-        try { CTRL.emit('sync'); } catch (e) { /* rien */ }
-        open('sync');
-      });
-      const dec = h('input', { type: 'range', min: -200, max: 200, step: 1, value: LINK.offset, class: 'pd-rg', 'aria-label': 'Décalage Link' });
-      const decV = h('span', { class: 'rtxt' }, LINK.offset + ' ms');
-      dec.addEventListener('input', () => { LINK.setOffset(+dec.value); decV.textContent = LINK.offset + ' ms'; });
-      // [DÉCALAGE MIDI] réglage propre à cet iPad, séparé du DÉCALAGE LINK.
-      let decMidiVal = 0;
-      try {
-        if (typeof TB !== 'undefined' && TB.ext && TB.ext.decalage) decMidiVal = +TB.ext.decalage() || 0;
-        else if (typeof STORE !== 'undefined' && STORE.lireTexte) decMidiVal = +STORE.lireTexte('tambour5.midiOffset') || 0;
-      } catch (e) { decMidiVal = 0; }
-      decMidiVal = Math.max(-200, Math.min(200, Math.round(decMidiVal)));
-      const decMidi = h('input', { type: 'range', min: -200, max: 200, step: 1, value: decMidiVal, class: 'pd-rg', 'aria-label': 'Décalage MIDI', style: 'flex:1 1 160px;min-width:110px;width:auto;' });
-      const decMidiV = h('span', { class: 'rtxt' }, decMidiVal + ' ms');
-      const setMidiDecalage = (valeur) => {
-        let v = Math.max(-200, Math.min(200, Math.round(+valeur || 0)));
-        try { if (typeof TB !== 'undefined' && TB.ext && TB.ext.decalage) v = TB.ext.decalage(v); } catch (e) { /* moteur pas prêt */ }
-        try { if (typeof STORE !== 'undefined' && STORE.ecrireTexte) STORE.ecrireTexte('tambour5.midiOffset', String(v)); } catch (e) { /* stockage absent */ }
-        decMidi.value = String(v);
-        decMidiV.textContent = v + ' ms';
-        return v;
+      const S = () => ST.sync || (ST.sync = (typeof syncDefaut === 'function' ? syncDefaut() : { link: false, linkStartStop: true, linkOffsetMs: 0, ext: false, extSource: '', extDelayMs: 0, repliRole: 'master' }));
+      const devices = () => (typeof MIDI !== 'undefined' && MIDI.devices) ? MIDI.devices.slice() : [];
+
+      // ---------- barre de transport collante, toujours visible ----------
+      const bLinkN = h('b', {}, '0');
+      const bLink = h('span', { class: 'sync-chip sync-chip-link' }, 'LINK ', bLinkN);
+      const bExtDot = h('i', { class: 'sync-dot' });
+      const bExt = h('span', { class: 'sync-chip sync-chip-ext' }, 'EXT ', bExtDot);
+      const bBpm = h('span', { class: 'sync-bpm' }, '— BPM');
+      const lIn = h('i', { class: 'sync-act' }), lOut = h('i', { class: 'sync-act' });
+      const barre = h('div', { class: 'sync-bar' }, bLink, bExt, bBpm,
+        h('span', { class: 'sync-actw' }, 'IN', lIn), h('span', { class: 'sync-actw' }, 'OUT', lOut));
+      const etatLigne = h('div', { class: 'sync-etat' }, '');
+
+      // ---------- bloc TEMPO ----------
+      const linkSeg = seg(['OFF', 'ON'], S().link ? 1 : 0, async (v) => { await SYNCHRO.setLink(!!v); open('sync'); });
+      const extSeg = seg(['OFF', 'ON'], S().ext ? 1 : 0, async (v) => { await SYNCHRO.setExt(!!v, S().extSource || ''); open('sync'); });
+      const ssSeg = seg(['OFF', 'ON'], S().linkStartStop !== false ? 1 : 0, async (v) => { await LINK.setStartStop(!!v); open('sync'); });
+      // Même bloc de décalage pour LINK et EXT : curseur + boutons −/+ + remise à zéro.
+      const blocOffset = (lire, ecrire, aria) => {
+        let val = Math.max(-200, Math.min(200, Math.round(+lire() || 0)));
+        const inp = h('input', { type: 'range', min: -200, max: 200, step: 1, value: val, class: 'pd-rg', 'aria-label': aria, style: 'flex:1 1 140px;min-width:100px;width:auto;' });
+        const txt = h('span', { class: 'rtxt sync-val' }, val + ' ms');
+        const appliquer = (x) => {
+          val = Math.max(-200, Math.min(200, Math.round(+x || 0)));
+          ecrire(val); inp.value = String(val); txt.textContent = val + ' ms';
+          return val;
+        };
+        inp.addEventListener('input', () => appliquer(+inp.value));
+        return h('span', { class: 'sync-offset' }, inp,
+          btn('−', () => appliquer(val - 1), 'x'), txt, btn('+', () => appliquer(val + 1), 'x'), btn('0', () => appliquer(0), 'x'));
       };
-      decMidi.addEventListener('input', () => setMidiDecalage(+decMidi.value));
-      const decMidiMoins = btn('−', () => setMidiDecalage((+decMidi.value || 0) - 1), 'x');
-      const decMidiPlus = btn('+', () => setMidiDecalage((+decMidi.value || 0) + 1), 'x');
-      const decMidiBox = h('span', { style: 'display:flex;align-items:center;gap:8px;flex:1 1 320px;min-width:240px' });
-      decMidiBox.append(decMidi, decMidiMoins, decMidiV, decMidiPlus);
+      const decLink = blocOffset(() => LINK.offset, (v) => { LINK.setOffset(v); }, 'Décalage Link');
+      const decExt = blocOffset(() => S().extDelayMs || 0, (v) => {
+        S().extDelayMs = v;
+        try { if (TB.ext && TB.ext.decalage) TB.ext.decalage(v); } catch (e) { /* moteur pas prêt */ }
+        try { if (typeof STORE !== 'undefined' && STORE.ecrireTexte) STORE.ecrireTexte('tambour5.midiOffset', String(v)); } catch (e) { /* stockage absent */ }
+        try { CTRL.saveSoon(); } catch (e) { /* rien */ }
+      }, 'Délai de la source EXT');
+
+      // ---------- source EXT : uniquement les entrées dont SYNC est coché ----------
+      const sourceBox = h('span', { class: 'sync-sources' });
+      const srcEtat = h('span', { class: 'rtxt' });
+      let srcSig = '';
+      const majSources = () => {
+        const D = devices().filter((d) => d.in && d.in.sync).sort((a, b) => String(a.name).localeCompare(String(b.name), 'fr'));
+        const pref = (typeof MIDI !== 'undefined' ? MIDI.syncSourcePref : '') || '';
+        const sig = pref + '|' + D.map((d) => d.key + ':' + d.name).join(',');
+        if (sig === srcSig) return;
+        srcSig = sig; sourceBox.textContent = '';
+        if (!D.length) { sourceBox.append(h('span', { class: 'rnote' }, 'AUCUNE ENTRÉE AVEC SYNC COCHÉ')); return; }
+        D.forEach((d) => sourceBox.append(btn(d.name, () => {
+          if (typeof MIDI !== 'undefined' && MIDI.setSyncSourcePreference) MIDI.setSyncSourcePreference(d.key);
+          srcSig = '';
+        }, 'x sync-src-b' + (pref === d.key ? ' on' : ''))));
+        if (!pref || !D.some((d) => d.key === pref)) sourceBox.append(h('span', { class: 'rnote sync-src-warn' }, pref ? 'SOURCE INTROUVABLE' : 'CHOISISSEZ UNE SOURCE'));
+      };
+
+      // ---------- repli local LINK TAMBOUR : rôle visible seulement sans LinkKit ----------
+      const roleSeg = seg(['MAÎTRE', 'ESCLAVE'], S().repliRole === 'slave' ? 1 : 0, async (v) => { await SYNCHRO.setRole(v ? 'slave' : 'master'); open('sync'); });
+      const repliBloc = LINK.kit ? null : h('div', { class: 'sync-sub' },
+        h('div', { class: 'sync-sub-t' }, 'REPLI LOCAL LINK TAMBOUR'),
+        line('RÔLE DU REPLI', roleSeg, h('span', { class: 'rnote' }, 'sert seulement au transport local Bonjour/UDP : LinkKit n’a pas de maître')));
+      const linkKitBtn = btn('OUVRIR LES RÉGLAGES LINKKIT', async () => { const ok = await LINK.openSettings(); if (!ok) toast((LINK.err || 'RÉGLAGES LINKKIT INDISPONIBLES').toUpperCase()); });
+
+      // ---------- PORTS MIDI : TRACK / SYNC / REMOTE par direction ----------
+      const portsBox = h('div', { class: 'midi-appareils sync-ports' });
+      const lignes = [];
+      let portsSig = '';
+      const ctrlBtn = (d, sens, kind, label, actif) => {
+        const b = btn(label, () => {
+          const on = MIDI.setDevicePerm(d.key, sens, kind, !actif);
+          actif = on; b.classList.toggle('on', on);
+        }, 'x sync-chk' + (actif ? ' on' : ''));
+        return b;
+      };
+      const lignePort = (d, sens) => {
+        const p = (sens === 'in' ? d.in : d.out) || {};
+        const smc = !!d.smc;
+        const ctl = h('div', { class: 'midi-app-ctl sync-ctl' });
+        ctl.append(ctrlBtn(d, sens, 'track', 'TRACK', !!p.track));
+        if (smc) ctl.append(h('span', { class: 'sync-na', title: 'Le SMC utilise REMOTE pour ses pages et retours ; l’horloge MIDI ne lui est jamais envoyée' }, 'SYNC —'));
+        else ctl.append(ctrlBtn(d, sens, 'sync', 'SYNC', !!p.sync));
+        ctl.append(ctrlBtn(d, sens, 'remote', 'REMOTE', !!p.remote));
+        if (sens === 'out' && !smc && p.sync) {
+          let dv = Number.isFinite(+p.clockDelayMs) ? Math.round(+p.clockDelayMs) : 0;
+          const vtxt = h('span', { class: 'rtxt sync-val' }, dv + ' ms');
+          const majD = (x) => { dv = MIDI.setDeviceClockDelay(d.key, x); vtxt.textContent = dv + ' ms'; };
+          ctl.append(h('span', { class: 'sync-delay' }, h('span', { class: 'rnote' }, 'DÉLAI'),
+            btn('−', () => majD(dv - 1), 'x'), vtxt, btn('+', () => majD(dv + 1), 'x')));
+        }
+        const diode = h('i', { class: 'led midi-led', 'aria-hidden': 'true' });
+        const nb = h('span', { class: 'midi-nb' }, '0');
+        const nom = h('div', { class: 'midi-app-nom' },
+          h('b', {}, (sens === 'in' ? 'IN  ' : 'OUT  ') + d.name),
+          h('span', { class: 'rnote midi-meta' }, (d.virtuel ? 'VIRTUEL' : 'MIDI') + (smc ? ' · SMC' : '') + (d.classic ? ' · CLASSIQUE' : '')));
+        const ligne = h('div', { class: 'midi-appareil sync-port' },
+          nom, h('div', { class: 'sync-ctl-wrap' }, ctl), h('span', { class: 'midi-act' }, diode, nb));
+        lignes.push({ d, sens, diode, nb });
+        return ligne;
+      };
+      const dessinerPorts = () => {
+        const D = devices().sort((a, b) => String(a.name).localeCompare(String(b.name), 'fr'));
+        const sig = D.map((d) => [d.key, d.name, d.smc ? 1 : 0, d.virtuel ? 1 : 0, d.classic ? 1 : 0, d.ins, d.outs,
+          d.in ? [d.in.track, d.in.sync, d.in.remote].map((x) => x ? 1 : 0).join('') : '', d.out ? [d.out.track, d.out.sync, d.out.remote].map((x) => x ? 1 : 0).join('') + ':' + (d.out.clockDelayMs || 0) : ''].join('/')).join('|');
+        if (sig === portsSig) return;
+        portsSig = sig; portsBox.textContent = ''; lignes.length = 0;
+        if (!D.length) { portsBox.append(h('div', { class: 'rnote midi-vide' }, MIDI.actif ? 'AUCUN APPAREIL MIDI CONNECTÉ.' : 'MIDI ÉTEINT · ACTIVEZ MIDI POUR VOIR LES APPAREILS CONNECTÉS.')); return; }
+        portsBox.append(h('div', { class: 'midi-entete sync-entete' },
+          h('span', {}, 'PORT MIDI'), h('span', {}, 'TRACK · SYNC · REMOTE'), h('span', {}, 'ACTIVITÉ')));
+        D.forEach((d) => {
+          if (d.virtuel) portsBox.append(lignePort(d, 'in'));
+          else {
+            if (d.ins) portsBox.append(lignePort(d, 'in'));
+            if (d.outs) portsBox.append(lignePort(d, 'out'));
+          }
+        });
+      };
+
+      // ---------- aide d’une ligne par section, repliée derrière « ? » ----------
+      const pliAide = (txt) => {
+        const t = h('span', { class: 'sync-aide-t' }, txt);
+        const b = btn('?', () => { const o = t.classList.toggle('ouvert'); b.classList.toggle('on', o); }, 'x sync-q');
+        return h('div', { class: 'sync-aide' }, b, t);
+      };
+
+      // ---------- mises à jour vivantes ----------
       live.push(() => {
-        const s = LINK.state, n = s ? (s.peers | 0) : 0;
-        const mode = ST.syncMode, role = roleDe();
-        const etat = mode === 'off' ? 'OFF'
-          : mode === 'link' ? 'LINK ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE')
-          : 'MIDI ' + (role === 'slave' ? 'ESCLAVE' : 'MAÎTRE');
-        if (mode === 'link') {
-          if (!LINK.available) st.textContent = etat + ' · INDISPONIBLE ICI (APP iPAD SEULEMENT)';
-          else if (!s) st.textContent = etat + ' · DÉMARRAGE…';
-          else if (!s.enabled) st.textContent = etat + ' · ARRÊTÉ';
-          else {
-            st.textContent = etat + ' · ACTIF';
-            if (role === 'slave') st.textContent += s.masterId ? ' · SUIT LE MAÎTRE' : ' · EN ATTENTE DU MAÎTRE';
-            else if (s.conflit) st.textContent += ' · AUTRE MAÎTRE DÉTECTÉ';
-          }
-          if (s && s.enabled && s.error) st.textContent += ' · ' + String(s.error).toUpperCase();
-        } else if (mode === 'midi') {
-          if (typeof MIDI !== 'undefined' && !MIDI.actif) st.textContent = etat + ' · MIDI ÉTEINT';
-          else {
-            const src = typeof MIDI !== 'undefined' ? (MIDI.syncSourceName || MIDI.syncSource) : '';
-            if (role === 'slave') st.textContent = etat + (!ST.clockIn ? ' · RÉCEPTION HORLOGE NON' : src ? ' · SOURCE VERROUILLÉE' + (src ? ' · ' + src : '') : ' · EN ATTENTE D’UNE IMPULSION');
-            else st.textContent = etat + (!ST.clockOut ? ' · HORLOGE NON ÉMISE' : ' · HORLOGE ÉMISE');
-          }
-        } else st.textContent = etat + ' · AUCUNE SYNCHRO';
-        ap.textContent = !LINK.available ? 'APP iPAD SEULEMENT' : !s ? '—' : n === 0 ? 'AUCUN APPAREIL' : n === 1 ? '1 APPAREIL' : n + ' APPAREILS';
-        if (s && s.enabled && n) ap.textContent += ' · ' + (s.tempo ? s.tempo.toFixed(2) : '—') + ' BPM · TEMPS ' + (s.phase != null ? (s.phase + 1).toFixed(1) : '—') + ' / ' + LINK.quantum + (s.startStop ? ' · LECTURE PARTAGÉE' : '');
-        if (!modeBusy) setSel(modeSeg, Math.max(0, MODES.indexOf(mode)));
-        if (!roleBusy) setSel(roleSeg, role === 'slave' ? 1 : 0);
+        const now = performance.now();
+        let inOn = false, outOn = false;
+        for (const l of lignes) {
+          const c = (MIDI.devices || []).find((x) => x.key === l.d.key);
+          if (!c) continue;
+          const t = l.sens === 'in' ? c.rxDernier : c.txDernier;
+          const on = t != null && now - t < 180;
+          l.diode.classList.toggle('on', on);
+          const v = String((l.sens === 'in' ? c.rxN : c.txN) | 0);
+          if (l.nb.textContent !== v) l.nb.textContent = v;
+          if (on) { if (l.sens === 'in') inOn = true; else outOn = true; }
+        }
+        lIn.classList.toggle('on', inOn); lOut.classList.toggle('on', outOn);
       });
-      let lastSuivie = -1, tSuivie = 0, lastRecue = -1, tRecue = 0;
       live.push(() => {
-        if (typeof MIDI === 'undefined') { clk.textContent = ''; return; }
-        const now = performance.now(), sf = (MIDI.clockFollow | 0), rc = (MIDI.clock | 0);
-        if (sf !== lastSuivie) { lastSuivie = sf; tSuivie = now; }
-        if (rc !== lastRecue) { lastRecue = rc; tRecue = now; }
-        const masterMidi = ST.syncMode === 'midi' && ST.syncRole !== 'slave';
-        const midiOn = !!MIDI.actif;
+        const s = LINK.state, peers = s ? (s.peers | 0) : 0;
+        const Sx = S();
+        bLinkN.textContent = String(peers);
+        bLink.classList.toggle('on', !!(Sx.link && LINK.on));
+        bExt.classList.toggle('on', !!(Sx.ext && MIDI.actif));
+        bExtDot.classList.toggle('on', !!(Sx.ext && MIDI.actif && MIDI.verrouActif && MIDI.verrouActif()));
+        const bpm = Math.round((+TB.S.bpm || 0) * 100) / 100;
+        bBpm.textContent = bpm.toFixed(2) + ' BPM';
+        let txt;
+        if (Sx.link) {
+          if (!LINK.available) txt = 'LINK INDISPONIBLE ICI';
+          else if (!s) txt = 'LINK · DÉMARRAGE…';
+          else if (!s.enabled) txt = 'LINK · ARRÊTÉ';
+          else txt = 'LINK · ' + (peers ? peers + (peers === 1 ? ' APPAREIL' : ' APPAREILS') : 'EN ATTENTE D’APPAREILS') + ' · ' + (LINK.kit ? 'LINKKIT' : 'REPLI LOCAL');
+          if (s && s.enabled && s.error) txt += ' · ' + String(s.error).toUpperCase();
+        } else if (Sx.ext) {
+          const src = Sx.extSource || '';
+          const nm = (MIDI.devices || []).find((x) => x.key === src);
+          if (!MIDI.actif) txt = 'EXT · MIDI ÉTEINT';
+          else if (!src) txt = 'EXT · CHOISISSEZ UNE SOURCE';
+          else if (MIDI.syncSource) txt = 'EXT · VERROUILLÉE · ' + (MIDI.syncSourceName || (nm && nm.name) || src);
+          else txt = 'EXT · EN ATTENTE' + (nm ? ' · ' + nm.name : '');
+        } else txt = 'AUTONOME · AUCUNE AUTORITÉ DE TEMPO';
+        if (SYNCHRO.error) txt += ' · ' + SYNCHRO.error;
+        if (etatLigne.textContent !== txt) etatLigne.textContent = txt;
+      });
+      live.push(() => {
+        const Sx = S(), src = Sx.extSource || '';
         let t;
-        if (!midiOn) t = 'MIDI ÉTEINT';
-        else if (masterMidi) t = now - tRecue < 1200 ? 'IMPULSIONS REÇUES · IGNORÉES (RÔLE MAÎTRE)' : 'IGNORÉE (RÔLE MAÎTRE)';
-        else if (!ST.clockIn) t = ST.syncMode === 'midi' ? 'RÉCEPTION NON · SYNCHRO MIDI EN ATTENTE' : 'RÉCEPTION HORLOGE NON';
-        else if (ST.syncMode === 'midi') t = now - tSuivie < 1200 ? 'HORLOGE SUIVIE' + (MIDI.syncSourceName ? ' · SOURCE ' + MIDI.syncSourceName : MIDI.syncSource ? ' · SOURCE ' + MIDI.syncSource : '') : 'EN ATTENTE D’HORLOGE';
-        else t = now - tRecue < 1200 ? 'HORLOGE REÇUE · IGNORÉE (SYNCHRO ' + (ST.syncMode === 'link' ? 'LINK' : 'OFF') + ')' : 'RÉCEPTION : EN ATTENTE';
-        if (clk.textContent !== t) clk.textContent = t;
-        const e = !midiOn ? 'MIDI ÉTEINT' : ST.clockOut ? 'OUI · HORLOGE ÉMISE' : (masterMidi ? 'NON · HORLOGE NON ÉMISE' : 'NON');
-        if (envoi.textContent !== e) envoi.textContent = e;
+        if (!Sx.ext) t = 'NON SUIVIE';
+        else if (!src) t = 'CHOISISSEZ UNE SOURCE';
+        else if (MIDI.syncSource && MIDI.syncSource === src) t = 'VERROUILLÉE' + (MIDI.syncLockAge != null ? ' · ' + Math.round(MIDI.syncLockAge) + ' ms' : '');
+        else t = 'EN ATTENTE';
+        if (srcEtat.textContent !== t) srcEtat.textContent = t;
       });
-      live.push(() => {
-        const c = TB.ctx, i = UI.tamponInfo;
-        const gr = c ? Math.round(c.sampleRate) : 48000;
-        const buf = i && i.obtenuFrames != null ? i.obtenuFrames + ' ÉCH. (' + (i.obtenu != null ? i.obtenu.toFixed(2).replace('.', ',') : '?') + ' ms)' : '—';
-        const lat = c && Number.isFinite(c.outputLatency) && c.outputLatency > 0 ? (c.outputLatency * 1000).toFixed(1).replace('.', ',') + ' ms' : (i && i.latenceSortieMs != null ? (+i.latenceSortieMs).toFixed(1).replace('.', ',') + ' ms (NATIF)' : '—');
-        const t = 'GRAPHE ' + gr + ' Hz · QUANTUM 128 · TAMPON RÉEL ' + buf + ' · LATENCE SORTIE ' + lat;
-        if (audioLk.textContent !== t) audioLk.textContent = t;
-      });
+      live.push(majSources);
+      live.push(dessinerPorts);
+      majSources();
+
       const rows = [
-        line('SYNCHRO', modeSeg, st),
-        h('p', { class: 'rpara' }, 'LA SYNCHRO DÉCIDE QUI PILOTE LE TEMPO ET LE TRANSPORT. OFF : autonome. LINK : Ableton Link (LinkKit) partage tempo, grille et phase ; le rôle MAÎTRE envoie le tempo, le départ et l’arrêt à la session, l’ESCLAVE suit. MIDI : horloge MIDI — le rôle MAÎTRE envoie le départ, 24 impulsions par noire et l’arrêt ; le rôle ESCLAVE reçoit l’horloge d’une source verrouillée et suit son tempo et son transport. Un esclave verrouillé ne peut ni lancer/arrêter la lecture, ni imposer un tempo. LE CHOIX DE SYNCHRO MIDI ACTIVE MIDI AUTOMATIQUEMENT.'),
+        barre, etatLigne,
+        h('div', { class: 'sync-titre-s' }, 'TEMPO'),
+        line('ABLETON LINK', linkSeg, h('span', { class: 'rnote' }, 'partage tempo, grille et phase ; tous les pairs sont égaux')),
+        ...(S().link ? [line('START/STOP PARTAGÉ', ssSeg, h('span', { class: 'rnote' }, 'lecture et arrêt partagés avec la session Link')),
+          line('DÉCALAGE LINK', decLink, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente'))] : []),
+        line('SUIVRE HORLOGE (EXT)', extSeg, h('span', { class: 'rnote' }, 'suit l’horloge MIDI d’une source ; exclusif avec LINK')),
+        line('SOURCE', sourceBox, srcEtat),
+        ...(S().ext ? [line('DÉLAI SOURCE EXT', decExt, h('span', { class: 'rnote' }, 'positif = avance cet iPad'))] : []),
+        ...(repliBloc ? [repliBloc] : []),
+        ...(LINK.kit ? [line('LINKKIT', linkKitBtn, h('span', { class: 'rnote' }, 'LINK, SYNC START/STOP ET APPAREILS CONNECTÉS'))] : []),
+        pliAide('LINK : Ableton Link (LinkKit) partage tempo, grille et phase ; tous les pairs sont égaux. LINK et EXT sont exclusifs : une seule autorité de tempo. START/STOP PARTAGÉ ne concerne que LINK. Le décalage choisit l’avance de cet iPad ; EXT garde son propre délai d’entrée.'),
+        h('div', { class: 'sync-titre-s' }, 'PORTS MIDI'),
+        portsBox,
+        pliAide('TRACK = notes, contrôleurs et pitch bend vers les pistes. SYNC = horloge, départ et arrêt. REMOTE = MIDI learn, pages SMC et retours Mackie. Décocher SYNC sur une sortie en lecture lui envoie FC. Une source EXT ne reçoit jamais sa propre horloge.'),
+        h('div', { class: 'sync-actions' },
+          btn('PANIQUE · TOUT COUPER', () => { MIDI.panic(); toast('TOUTES LES NOTES SONT COUPÉES'); }, 'warn'),
+          btn('AFFECTATIONS MIDI…', () => open('learn'))),
+        pliAide('PANIQUE coupe toutes les notes tout de suite. Les affectations MIDI learn se règlent dans RÉGLAGES › AFFECTATIONS.')
       ];
-      if (ST.syncMode === 'link' || ST.syncMode === 'midi') {
-        rows.push(line('RÔLE', roleSeg, h('span', { class: 'rnote' }, ST.syncMode === 'midi'
-          ? 'MAÎTRE : TAMBOUR émet l’horloge MIDI et ne suit aucune horloge entrante. ESCLAVE : TAMBOUR suit l’horloge MIDI reçue et n’émet pas.'
-          : 'MAÎTRE : envoie le tempo, le départ et l’arrêt ; les esclaves lui obéissent. ESCLAVE : reçoit tempo, départ et arrêt du maître et ne décide pas.')));
-      }
-      if (ST.syncMode === 'midi') {
-        rows.push(
-          line('MIDI CLOCK ENVOI', envoi, h('span', { class: 'rnote' }, 'COMMANDÉ PAR LE RÔLE : émission en MAÎTRE (24 impulsions par noire, départ, reprise, arrêt, jamais vers le SMC-Mixer), arrêtée en ESCLAVE')),
-          line('MIDI CLOCK RÉCEPTION', clk, h('span', { class: 'rnote' }, 'COMMANDÉE PAR LE RÔLE : suivie en ESCLAVE (une seule source verrouillée), ignorée en MAÎTRE')),
-          line('DÉCALAGE MIDI', decMidiBox, h('span', { class: 'rnote' }, 'pour cet iPad seulement : positif = avance sa lecture, négatif = la retarde ; curseur et boutons −/+ par pas de 1 ms'))
-        );
-      } else {
-        rows.push(
-          line('MIDI CLOCK ENVOI', clkOutSeg, h('span', { class: 'rnote' }, 'TAMBOUR émet l’horloge (24 impulsions par noire, départ, reprise, arrêt) vers les sorties MIDI, jamais vers le SMC-Mixer')),
-          line('MIDI CLOCK RÉCEPTION', clkInSeg, clk)
-        );
-      }
-      if (ST.syncMode === 'link') {
-        rows.push(
-          line('APPAREILS CONNECTÉS', ap),
-          line('LINKKIT', linkSettingsBtn, h('span', { class: 'rnote' }, 'LINK, SYNC START/STOP ET APPAREILS CONNECTÉS (PANNEAU OFFICIEL ABLETON LINK)')),
-          line('DÉCALAGE', dec, decV, h('span', { class: 'rnote' }, 'pour cet iPad seulement, si sa sortie audio est plus lente que la référence')),
-          line('AUDIO', audioLk, h('span', { class: 'rnote' }, 'LE GRAPHE (48 000 Hz) ET LE QUANTUM (128 FRAMES · 2,67 ms) SONT IDENTIQUES SUR TOUS LES iPAD ; LE TAMPON RÉEL EST CELUI ACCORDÉ PAR iOS ET PEUT DIFFÉRER SELON LE MODÈLE.'))
-        );
-      }
-      rows.push(
-        h('p', { class: 'rpara' }, 'HORS SYNCHRO MIDI (OFF OU LINK), L’HORLOGE MIDI ENVOI ET RÉCEPTION RESTENT DES ROUTES INDÉPENDANTES : reçue, elle est comptée mais ne pilote ni tempo ni transport. L’HORLOGE MIDI n’a pas de canal : tous les appareils du port la voient. Les notes, contrôleurs et programmes MIDI, eux, circulent sur 16 canaux (omni ou canal choisi) et sont toujours reçus.'),
-        h('p', { class: 'rpara' }, 'LINKKIT (ABLETON LINK) EXIGE L’AUTORISATION RÉSEAU LOCAL ET UN PROFIL DE SIGNATURE QUI PORTE L’ENTITLEMENT MULTICAST. LE REPLI LINK TAMBOUR, SANS MULTICAST, RESTE UTILISÉ QUAND LINKKIT N’EST PAS PRÉSENT DANS L’APP.')
-      );
       return rows;
     },
     audio() {
@@ -438,7 +492,7 @@ const REG = (() => {
         line('DRIVE MASTER', slider('fx:mst.drive')),
         line('COMPRESSEUR', slider('fx:mst.thr', 150), slider('fx:mst.amt', 150)),
         line('BUS BATTERIE', slider('fx:bus.thr', 150), slider('fx:bus.amt', 150)),
-        line('SÉCURITÉ', btn('PANIQUE · TOUT COUPER', () => { MIDI.panic(); toast('TOUTES LES NOTES SONT COUPÉES'); }, 'warn'), btn('ÉCOUTER LA PISTE CHOISIE', () => CTRL.audition(ST.sel))),
+        line('SÉCURITÉ', btn('ÉCOUTER LA PISTE CHOISIE', () => CTRL.audition(ST.sel))),
         // [SOURDINES] deux états différents peuvent couper le séquenceur sans que JOUER ne s'arrête :
         //  1. la sourdine/solo « manuel » (ST.userMute / ST.solo, touches M et S) ;
         //  2. le solo ENREGISTRÉ EN AUTOMATION (courbes solo:i, invisible sur la touche S).
@@ -479,68 +533,6 @@ const REG = (() => {
           toast('SÉQUENCEUR RÉPARÉ · ' + n + ' RÉGLAGE(S) CORRIGÉ(S) · MUTES ET AUTOMATION SOLO EFFACÉES');
         }, 'warn'), h('span', { class: 'rnote' }, 'LONGUEUR 16 ET RÉSOLUTION 1/16 SI ELLES SONT INVALIDES, MUTES/SOLOS ET AUTOMATION SOLO EFFACÉS, PUIS RESYNCHRONISATION DES HUIT PISTES')),
         h('p', { class: 'rpara' }, 'Sur iPad : si rien ne sort, vérifiez le volume et le bouton silencieux, puis touchez l’écran une fois. Pour un plein écran, ajoutez la page à l’écran d’accueil (Partager → Sur l’écran d’accueil).')
-      ];
-    },
-    // [MIDI] un seul réglage : MIDI ON / OFF. Un appareil branché est reconnu automatiquement ;
-    // le SMC-Mixer est pris en charge en Mackie automatique (détection et routage dans midi.js).
-    midi() {
-      const st = h('span', { class: 'rtxt' });
-      live.push(() => { st.textContent = MIDI.status; });
-      // [APPAREILS MIDI] un appareil par ligne, avec ce qui a réellement circulé depuis son branchement.
-      // Les diodes sont alimentées par MIDI.devices (rxDernier / txDernier), relevé sur le flux brut dans midi.js :
-      // une trame NRPN du Pi ou une horloge allume donc aussi « REÇU », même si elle n'est pas un contrôle joué.
-      const liste = h('div', { class: 'midi-appareils' });
-      const lignes = new Map();
-      const D = (MIDI.devices || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'fr'));
-      if (!D.length) liste.append(h('div', { class: 'rnote midi-vide' }, MIDI.actif ? 'AUCUN APPAREIL MIDI CONNECTÉ.' : 'MIDI ÉTEINT · ACTIVEZ MIDI POUR VOIR LES APPAREILS CONNECTÉS.'));
-      else liste.append(h('div', { class: 'midi-entete' }, h('span', {}, 'APPAREIL CONNECTÉ'), h('span', {}, 'MESSAGES REÇUS'), h('span', {}, 'MESSAGES ENVOYÉS')));
-      D.forEach((d) => {
-        const diodeRx = h('i', { class: 'led midi-led', 'aria-hidden': 'true' });
-        const diodeTx = h('i', { class: 'led midi-led', 'aria-hidden': 'true' });
-        const nbRx = h('span', { class: 'midi-nb' }, '0');
-        const nbTx = h('span', { class: 'midi-nb' }, '0');
-        const roles = [];
-        if (d.ins) roles.push('ENTRÉE');
-        if (d.outs) roles.push('SORTIE');
-        if (d.smc) roles.push('SMC');
-        if (d.virtuel) roles.push('VIRTUEL');
-        const onSeg = seg(['ON', 'OFF'], d.on ? 0 : 1, (v) => { MIDI.setDeviceOn(d.key, v === 0); rev = -1; });
-        const dirSeg = seg(['IN', 'OUT', 'IN+OUT'], d.dir === 'in' ? 0 : d.dir === 'out' ? 1 : 2, (v) => { MIDI.setDeviceDir(d.key, ['in', 'out', 'both'][v]); rev = -1; });
-        const ligne = h('div', { class: 'midi-appareil' + (d.on ? '' : ' coupe') },
-          h('div', { class: 'midi-app-nom' }, h('b', {}, d.name), h('span', { class: 'rnote midi-meta' }, roles.join(' · ') || 'MIDI'),
-            h('div', { class: 'midi-app-ctl' }, onSeg, dirSeg)),
-          h('span', { class: 'midi-act', title: 'La diode s’allume à chaque message MIDI reçu de cet appareil' }, diodeRx, nbRx),
-          h('span', { class: 'midi-act', title: 'La diode s’allume à chaque message MIDI envoyé à cet appareil' }, diodeTx, nbTx));
-        lignes.set(d.key, { d, diodeRx, diodeTx, nbRx, nbTx, ligne });
-        liste.append(ligne);
-      });
-      live.push(() => {
-        const C = MIDI.devices || [];
-        if (C.length !== lignes.size) { rev = -1; return; }   // un appareil est arrivé ou parti : la page se redessine au tour suivant
-        const now = performance.now();
-        for (const d of C) {
-          const l = lignes.get(d.key);
-          if (!l) { rev = -1; continue; }
-          const rx = d.rxDernier == null ? -1e9 : d.rxDernier, tx = d.txDernier == null ? -1e9 : d.txDernier;
-          const rxOn = now - rx < 180, txOn = now - tx < 180;
-          l.diodeRx.classList.toggle('on', rxOn); l.diodeTx.classList.toggle('on', txOn);
-          l.ligne.classList.toggle('actif', rxOn || txOn);
-          const nrx = String(d.rxN || 0), ntx = String(d.txN || 0);
-          if (l.nbRx.textContent !== nrx) l.nbRx.textContent = nrx;
-          if (l.nbTx.textContent !== ntx) l.nbTx.textContent = ntx;
-        }
-      });
-      return [
-        line('MIDI', seg(['OFF', 'ON'], MIDI.actif ? 1 : 0, async (v) => {
-          try { STORE.ecrireTexte('tambour5.midi', v ? 'oui' : 'non'); } catch (e) { /* stockage absent */ }
-          await MIDI.setEnabled(!!v);
-          open('midi');
-        }), st),
-        line('APPAREILS CONNECTÉS', btn('COUPER LES APPAREILS', () => { MIDI.couperAppareils(); rev = -1; }),
-          btn('TOUT RÉACTIVER', () => { MIDI.reactiverAppareils(); rev = -1; }),
-          h('span', { class: 'rnote' }, 'ON/OFF et IN/OUT s’appliquent PAR APPAREIL (IN = entrées seules, OUT = sorties seules, IN+OUT = les deux). La diode s’allume à chaque message MIDI. Les compteurs repartent à zéro quand l’appareil est débranché ou l’app rechargée.')),
-        liste,
-        h('p', { class: 'rpara' }, 'Un appareil MIDI branché est reconnu automatiquement. Le SMC-Mixer est pris en charge en mode Mackie automatique. Un appareil sur OFF ne reçoit ni n’émet plus rien (horloge comprise) ; IN/OUT filtre ses entrées ou ses sorties sans le débrancher.')
       ];
     },
     pages() {
@@ -683,6 +675,7 @@ const REG = (() => {
   };
 
   function open(sec) {
+    if (sec === 'midi') sec = 'sync';   // ancienne section MIDI fusionnée dans SYNC & MIDI
     if (!R[sec]) sec = 'role';
     cur = sec; ST.regSection = sec; live = []; body.textContent = '';
     for (const [k] of SECTIONS) if (keys[k]) keys[k].setOn(k === sec);
@@ -694,11 +687,18 @@ const REG = (() => {
     for (const [k, n] of SECTIONS) { const b = key(154, 46, 'key_wide', 'key_wide_on', n); press(b, { tap: () => open(k) }); keys[k] = b; nav.append(b); }
     body = h('div', { class: 'rbody' });
     const el = h('section', { class: 'scr reg' }, nav, h('div', { class: 'rscreen' }, body, h('div', { class: 'rglass' })));
-    ETAT.abonner((what) => { if (what === 'midi') rev = -1; });
+    ETAT.abonner((what) => { if (what === 'midi') rev = -1; else if (what === 'sync') revSync = true; });
     return {
       el,
-      frame() { if (rev === -1 && cur) { rev = 0; if (cur === 'midi' || cur === 'pages') open(cur); } for (const f of live) f(); },
-      enter() { open(ST.regSection === 'smc' ? 'pages' : ST.regSection && R[ST.regSection] ? ST.regSection : 'role'); },
+      frame() {
+        if (rev === -1 && cur) { rev = 0; if (cur === 'pages') open(cur); }
+        if (revSync) { revSync = false; if (cur === 'sync') open('sync'); }
+        for (const f of live) f();
+      },
+      enter() {
+        const r = ST.regSection === 'smc' ? 'pages' : (ST.regSection === 'midi' ? 'sync' : ST.regSection);
+        open(r && R[r] ? r : 'role');
+      },
       exit() {}
     };
   }
