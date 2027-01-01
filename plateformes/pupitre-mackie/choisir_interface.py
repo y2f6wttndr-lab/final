@@ -98,7 +98,8 @@ def lire_dernier_choix():
             return c
     except Exception:
         pass
-    return "classique"
+    # Le pupitre MACKIE est l'interface par défaut au démarrage.
+    return "mackie"
 
 
 def ecrire_choix(choix):
