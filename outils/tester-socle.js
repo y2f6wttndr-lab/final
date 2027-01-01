@@ -224,12 +224,12 @@ assert.deepStrictEqual(tropGrands, [], 'des fichiers manuscrits dépassent 1600 
 assert.ok(!/e\.innerHTML\s*=\s*v/.test(lire('interface/ui-base.js')),
   'h() ne doit plus accepter d’option html/innerHTML');
 
-/* le menu RÉGLAGES tient en hauteur : les quatorze sections, dont DÉVELOPPEUR, restent visibles */
+/* le menu RÉGLAGES tient en hauteur : les treize sections, dont SYNC & MIDI, DÉVELOPPEUR et AIDE, restent visibles */
 const sourceReglages = lire('interface/ui-reglages.js');
 const menuReglages = (sourceReglages.match(/const SECTIONS = \[(.*?)\];/) || [])[1] || '';
 const nbSectionsReglages = (menuReglages.match(/\['[^']+',\s*'[^']+'\]/g) || []).length;
 const toucheReglages = sourceReglages.match(/key\((\d+),\s*(\d+),\s*'key_wide'/);
-assert.ok(nbSectionsReglages >= 14 && toucheReglages, 'menu RÉGLAGES introuvable');
+assert.ok(nbSectionsReglages >= 13 && toucheReglages, 'menu RÉGLAGES introuvable');
 const cssNav = (lire('interface/style.css').match(/\.rnav \{([^}]*)\}/) || [])[1] || '';
 const nombreCss = (nom) => +(cssNav.match(new RegExp('(?:^|;)\\s*' + nom + ':\\s*(\\d+)px')) || [])[1];
 const hauteurUtileReglages = 820 - 2 * 14 - 52 - 12;   // appareil, marges, barre du haut, écart

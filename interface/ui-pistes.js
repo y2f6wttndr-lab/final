@@ -2603,10 +2603,10 @@ const PISTES = (() => {
       ['GAMME', () => { KEYS.KB.snap = KEYS.KB.snap ? 0 : 1; CTRL.saveSoon(); }],
       ['REC', () => CTRL.fire('arm:' + ST.sel)]
     ];
-    // page RÉGLAGES : les 8 boutons deviennent les sections (AIDE sur appui long du 8e)
-    const RF = [['SKIN', 'skin'], ['SYNCHRO', 'sync'], ['AUDIO', 'audio'], ['MIDI', 'midi'], ['PAGES', 'pages'], ['MÉM.', 'memoire'], ['MANETTES', 'manettes'], ['DÉV.', 'dev']];
+    // page RÉGLAGES : les 8 boutons deviennent les sections (SYNC & MIDI réunit les anciennes pages SYNCHRO et MIDI)
+    const RF = [['SKIN', 'skin'], ['SYNC', 'sync'], ['AUDIO', 'audio'], ['PAGES', 'pages'], ['MÉM.', 'memoire'], ['MANETTES', 'manettes'], ['DÉV.', 'dev'], ['AIDE', 'aide']];
     const p4rBtns = [];
-    const syncRegBtns = () => { const s = ST.regSection || 'midi'; p4rBtns.forEach((b, k) => b.classList.toggle('on', RF[k][1] === s)); };
+    const syncRegBtns = () => { const s = ST.regSection === 'midi' ? 'sync' : (ST.regSection || 'sync'); p4rBtns.forEach((b, k) => b.classList.toggle('on', RF[k][1] === s)); };
     const openReg = (s) => { if (typeof REG !== 'undefined' && REG.open) REG.open(s); ST.regSection = s; CTRL.saveSoon(); syncRegBtns(); };
     // page EFFETS : les 5 boutons de l'écran (STRAWBERRY, VANILLA, MOTEUR, HOLD, TOUT COUPER) passent sur T1–T5
     const FXF = [

@@ -8,14 +8,12 @@
  * « Réseau local » : le transport de repli LINK TAMBOUR (Bonjour + UDP unicast, sans
  * multicast) reste utilisé quand le pont natif n'expose pas LinkKit.
  *
- * La page montre la SYNCHRO : OFF · LINK · MIDI. En LINK (Ableton Link), il n'y a ni maître ni
- * esclave : tempo, grille et phase sont partagés et le départ/arrêt est synchronisé (SYNC
- * START/STOP de LinkKit). En MIDI seulement, le rôle MAÎTRE émet l'horloge MIDI (départ,
- * 24 impulsions par noire, arrêt) et ne suit aucune horloge entrante ; l'ESCLAVE suit l'horloge
- * MIDI reçue et n'émet pas. Le repli LINK TAMBOUR (transport local Bonjour/UDP) garde, lui,
- * son rôle MAÎTRE/ESCLAVE et sa grille à 16 temps pour les bancs et les anciens iPad.
- * [HORLOGE MIDI] En OFF et LINK, l'émission et la réception d'horloge MIDI restent des routes
- * indépendantes de la SYNCHRO (la réception y est comptée, sans piloter TAMBOUR).
+ * [SYNC & MIDI] L'écran réunit LINK et EXT (suivre une horloge MIDI) ; les sorties SYNC OUT
+ * sont des permissions par port, indépendantes de l'autorité de tempo. En Ableton Link (LinkKit)
+ * il n'y a ni maître ni esclave : tempo, grille et phase sont partagés, et tout pair peut
+ * proposer un tempo ou lancer/arrêter (SYNC START/STOP de LinkKit). Le repli LINK TAMBOUR
+ * (transport local Bonjour/UDP) garde, lui, son rôle MAÎTRE/ESCLAVE et sa grille à 16 temps
+ * pour les bancs et les anciens iPad : ce rôle n'est visible que dans le sous-menu « Repli local ».
  *
  * [VERROU RAPIDE] La grille suit le iPad en lecture qui a lancé la session (référence
  * annoncée dans chaque message, la plus petite en cas de démarrages simultanés). Quand CE
@@ -42,10 +40,18 @@ const LINK = (() => {
   const P = () => (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif) || window.TAMBOUR_LINK_ESSAI || null;
   // Dans l'application, ST.syncMode est toujours défini. Le repli LINK ne sert qu'aux anciens bancs
   // d'essai qui exécutent ce seul module sans interface ni état ST.
-  const modeActif = () => (typeof ST !== 'undefined' && typeof ST.syncMode === 'string') ? ST.syncMode : 'link';
-  // [SYNCHRO · RÔLE] 'master' / 'slave' dans l'application ; 'auto' seulement pour ces anciens bancs.
-  // Le rôle est celui de LINK : le maître donne le tempo et la lecture, l'esclave suit.
-  const roleActif = () => {
+  const syncReg = () => (typeof ST !== 'undefined' && ST.sync) ? ST.sync : null;
+  const modeActif = () => {
+    const s = syncReg();
+    if (s) return s.link ? 'link' : s.ext ? 'midi' : 'off';
+    if (typeof ST !== 'undefined' && typeof ST.syncMode === 'string') return ST.syncMode;
+    return 'link';
+  };
+  // [REPLI LOCAL · RÔLE] 'master' / 'slave' : sert uniquement au transport local LINK TAMBOUR.
+  // LinkKit n'a pas de maître : son chemin n'utilise jamais ce rôle.
+  const roleRepli = () => {
+    const s = syncReg();
+    if (s && s.repliRole != null) return s.repliRole === 'slave' ? 'slave' : 'master';
     if (typeof ST === 'undefined' || ST.syncRole == null) return 'auto';
     return ST.syncRole === 'slave' ? 'slave' : 'master';
   };
@@ -65,6 +71,14 @@ const LINK = (() => {
   // Le mode lui-même vit uniquement dans ST.syncMode (RÉGLAGES › SYNCHRO). Ici on ne garde que les
   // réglages propres au transport LINK (quantum, décalage, lecture partagée).
   const keep = () => { try { STORE.ecrireTexte('tambour5.link', JSON.stringify({ quantum: L.quantum, offset: L.offset, ss: startStopVoulu })); } catch (e) { /* rien */ } };
+  // [SYNC & MIDI] le décalage et le Start/Stop partagé vivent dans ST.sync ; le module LINK les relit
+  // à chaque usage (les anciens bancs sans ST.sync gardent L.offset / startStopVoulu).
+  const ssVoulu = () => { const s = syncReg(); return s ? s.linkStartStop !== false : startStopVoulu; };
+  const offsetMsActif = () => {
+    const s = syncReg();
+    if (s && Number.isFinite(+s.linkOffsetMs)) return Math.max(-200, Math.min(200, Math.round(+s.linkOffsetMs)));
+    return L.offset;
+  };
   const wrap = (x, q) => { x = ((x % q) + q) % q; return x > q / 2 ? x - q : x; };
   const phase16 = (x) => { x = ((x % GRID) + GRID) % GRID; return x; };
   const newer = (n, by, nRef, byRef) => n > nRef || (n === nRef && String(by) > String(byRef));
@@ -112,7 +126,7 @@ const LINK = (() => {
     // événements horodatés par un compteur de Lamport : (n, by) départage les égalités
     tempo: { n: 0, by: '', bpm: 120 },
     play: { n: 0, by: '', playing: false },
-    startStop: startStopVoulu, appliedTo: null, appliedAt: 0,
+    startStop: ssVoulu(), appliedTo: null, appliedAt: 0,
     // horloges : par pair, échantillons { o: horloge du pair − horloge locale (ms), rtt }
     // recus : dernière date d'envoi reçue de chaque pair, avec son instant de réception
     // local (ms, performance.now) ; envois : dates des messages qu'on a émis (pour ne
@@ -142,7 +156,7 @@ const LINK = (() => {
     R.appliedTo = null; R.peers = []; R.leader = '';
     R.horloges = Object.create(null); R.recus = Object.create(null); R.envois = [];
     R.diag = {}; R.phaseErrorMs = null;
-    R.startStop = startStopVoulu; R.running = true; R.error = '';
+    R.startStop = ssVoulu(); R.running = true; R.error = '';
   }
   function etatEteint() {
     return { active: true, enabled: false, connected: false, peers: 0, tempo: TB.S.bpm, phase: R.grid % L.quantum,
@@ -161,7 +175,7 @@ const LINK = (() => {
   // Le LINK TAMBOUR local (Bonjour/UDP) ci-dessus reste le repli : pont sans LinkKit ou
   // anciens bancs d'essai. Link n'a ni maître ni ticks : on lit tempo, grille et phase
   // partagés dans l'état natif, calculé par ABLLinkBeatAtTime à l'heure de rendu audio.
-  const K = { on: false, st: null, err: '', busy: false, sent: 0, wasPlaying: false, linkPlaying: false, boucle: 0, tempoEnvoye: 0, playEnvoye: 0, imposerTransport: false };
+  const K = { on: false, st: null, err: '', busy: false, sent: 0, wasPlaying: false, linkPlaying: false, boucle: 0, tempoEnvoye: 0, playEnvoye: 0, init: false };
   const kitDispo = () => {
     const p = P();
     return !!(p && p.linkEnable && p.linkState && p.linkSetTempo && p.linkSetEnabled);
@@ -174,50 +188,58 @@ const LINK = (() => {
       const p = P();
       let s; try { s = await p.linkState({ quantum: L.quantum }); } catch (e) { K.err = errText(e); return; }
       const recu = performance.now();
-      const role = roleActif();
       const peers = s ? (s.peers | 0) : 0;
       // `recuMs` : instant JS de la lecture Link. L'horloge MIDI dérivée de Link
       // extrapole le beat depuis cet instant (la lecture native a jusqu'à 33 ms).
-      // [RÔLE] LinkKit n'a pas de maître protocolaire : le rôle de TAMBOUR décide qui
-      // envoie les changements locaux. Le maître et l'esclave suivent tous deux la session.
-      const master = role === 'master';
-      const masterId = role === 'slave' && peers > 0 ? 'ableton-link' : '';
-      K.st = s ? Object.assign({}, s, { recuMs: recu, role: role === 'auto' ? '' : role, master, masterId, conflit: false }) : s;
+      // [SYNC & MIDI] LinkKit n'a pas de maître : tous les pairs sont égaux. Le rôle
+      // MAÎTRE/ESCLAVE n'existe que dans le repli local LINK TAMBOUR.
+      K.st = s ? Object.assign({}, s, { recuMs: recu, role: '', master: false, masterId: '', conflit: false }) : s;
       K.on = !!(s && s.enabled && s.active);
       TB.sync.set('link', kitMode() && K.on && peers > 0);
       if (!s || !s.active || !s.enabled || !kitMode()) return;
-      // TEMPO : le MAÎTRE (et l'ancien mode auto) envoie un changement local ; l'ESCLAVE
-      // ne l'envoie jamais. Tous suivent ensuite le tempo de la session Link.
+      // Premier relevé après activation : avec des pairs on adopte la session (tempo + lecture) ;
+      // sans pair la session n'existe pas encore, on y publie l'état local.
+      if (K.init) {
+        K.init = false;
+        if (peers > 0) {
+          if (Number.isFinite(+s.tempo) && Math.abs(s.tempo - TB.S.bpm) > 0.004) { try { TB.setBpm(s.tempo); } catch (e) { /* rien */ } }
+          K.sent = Number.isFinite(+s.tempo) ? s.tempo : TB.S.bpm;
+          K.tempoEnvoye = recu;
+          if (s.startStop && s.playing !== !!TB.playing) {
+            try {
+              if (typeof CTRL.transportDistant === 'function') CTRL.transportDistant(!!s.playing);
+              else CTRL.fire(s.playing ? 'play' : 'stop');
+            } catch (e) { /* rien */ }
+            K.wasPlaying = !!s.playing;
+          } else K.wasPlaying = !!TB.playing;
+          K.linkPlaying = !!s.playing;
+          K.playEnvoye = recu;
+        } else {
+          if (s.startStop && s.playing !== !!TB.playing) {
+            try { await p.linkSetPlaying({ playing: !!TB.playing }); K.playEnvoye = recu; } catch (e) { /* rien */ }
+          }
+          K.wasPlaying = !!TB.playing;
+          K.linkPlaying = !!s.playing;
+        }
+      }
+      // TEMPO : tout pair publie un changement local ; tous suivent la session.
       const bpm = TB.S.bpm;
       if (Math.abs(bpm - K.sent) > 0.004) {
-        if (role !== 'slave') {
-          K.sent = bpm;
-          K.tempoEnvoye = recu;
-          try { await p.linkSetTempo({ bpm }); } catch (e) { /* rien */ }
-        }
+        K.sent = bpm;
+        K.tempoEnvoye = recu;
+        try { await p.linkSetTempo({ bpm }); } catch (e) { /* rien */ }
       }
       const attendreTempo = recu - (K.tempoEnvoye || 0) < 600;
       if (peers > 0 && s.tempo && !attendreTempo) {
         if (Math.abs(s.tempo - TB.S.bpm) > 0.004) { try { TB.setBpm(s.tempo); } catch (e) { /* rien */ } }
         K.sent = s.tempo;
       }
-      // LECTURE / ARRÊT : le maître envoie son geste local ; l'esclave ne l'envoie jamais.
-      // Une variation venue de la session s'applique par transportDistant (elle traverse
-      // le verrou local d'un esclave).
+      // LECTURE / ARRÊT : tout pair publie son geste local ; une variation venue de la session
+      // s'applique par transportDistant (elle traverse le verrou local d'un esclave EXT/repli).
       const partage = !!s.startStop;
       const joue = !!TB.playing;
-      // Au démarrage, le MAÎTRE impose son transport s'il diffère de celui de la session.
-      if (K.imposerTransport) {
-        K.imposerTransport = false;
-        if (partage && peers > 0 && role !== 'slave' && s.playing !== joue) {
-          K.linkPlaying = joue;
-          K.playEnvoye = recu;
-          K.wasPlaying = joue;
-          try { await p.linkSetPlaying({ playing: joue }); } catch (e) { /* rien */ }
-        }
-      }
       if (partage) {
-        if (joue !== K.wasPlaying && role !== 'slave') {
+        if (joue !== K.wasPlaying) {
           K.linkPlaying = joue;
           K.playEnvoye = recu;
           K.wasPlaying = joue;
@@ -225,8 +247,7 @@ const LINK = (() => {
         }
         const attendreJeu = recu - (K.playEnvoye || 0) < 600;
         const changeSession = s.playing !== K.linkPlaying;
-        const corrigerEsclave = role === 'slave' && s.playing !== joue;
-        if (peers > 0 && !attendreJeu && (changeSession || corrigerEsclave)) {
+        if (peers > 0 && !attendreJeu && changeSession) {
           K.linkPlaying = !!s.playing;
           if (s.playing !== TB.playing) {
             try {
@@ -246,7 +267,7 @@ const LINK = (() => {
       const b = beatAudible(performance.now());
       if (b == null || !TB.playing || !peers) { K.err = ''; return; }
       const q = L.quantum || 4, beatSec = 60 / Math.max(20, +TB.S.bpm || (s.tempo || 120));
-      const lp = s.phase + L.offset / 1000 / beatSec;
+      const lp = s.phase + offsetMsActif() / 1000 / beatSec;
       const diff = wrap(lp - (b % q), q);
       if (Math.abs(diff) >= 0.002) {
         const shift = Math.max(-0.0035, Math.min(0.0035, -diff * beatSec * 0.5));
@@ -271,18 +292,18 @@ const LINK = (() => {
           K.on = !!(r && r.enabled);
           if (!K.on) { K.err = 'LinkKit n’a pas pu être activé'; return false; }
         }
-        // Lecture/arrêt partagés actifs par défaut : c'est le comportement attendu de LINK.
-        if (p.linkSetStartStop) { try { await p.linkSetStartStop({ on: true }); } catch (e) { /* rien */ } }
+        // Lecture/arrêt partagés : réglage ST.sync.linkStartStop (vrai par défaut).
+        if (p.linkSetStartStop) { try { await p.linkSetStartStop({ on: ssVoulu() }); } catch (e) { /* rien */ } }
         K.sent = 0; K.tempoEnvoye = 0; K.playEnvoye = 0; K.linkPlaying = false;
         K.wasPlaying = !!TB.playing;
-        // Le MAÎTRE impose son transport au démarrage ; l'ESCLAVE attend celui de la session.
-        K.imposerTransport = roleActif() !== 'slave';
+        // Premier relevé : adopter la session si des pairs existent, sinon publier l'état local.
+        K.init = true;
       } else {
         try { if (p.linkSetEnabled) await p.linkSetEnabled({ on: false }); } catch (e) { /* rien */ }
         try { await p.linkEnable({ on: false }); } catch (e) { /* rien */ }
         K.on = false;
         K.st = K.st ? Object.assign({}, K.st, { enabled: false, peers: 0 }) : { active: false, enabled: false, peers: 0 };
-        K.sent = 0; K.wasPlaying = false; K.linkPlaying = false; K.tempoEnvoye = 0; K.playEnvoye = 0; K.imposerTransport = false;
+        K.sent = 0; K.wasPlaying = false; K.linkPlaying = false; K.tempoEnvoye = 0; K.playEnvoye = 0; K.init = false;
         TB.sync.set('link', false);
       }
       kitDemarrer();
@@ -371,7 +392,7 @@ const LINK = (() => {
       // [SYNCHRO · RÔLE] rôle explicite : le maître principal est le plus petit identifiant parmi
       // les appareils qui se déclarent MAÎTRE ; les autres se comportent en esclaves. Le mode
       // automatique (sans ST, anciens bancs) garde le comportement historique.
-      const role = roleActif();
+      const role = roleRepli();
       let principal = null;
       if (role !== 'auto') {
         const candidats = [];
@@ -576,7 +597,7 @@ const LINK = (() => {
       const b = beatAudible(tNow);
       if (ref && TB.playing && b != null) {
         const q = L.quantum || 4, beatSec = 60 / R.gridBpm;
-        const diff = wrap(targetGrid + L.offset / 1000 / beatSec - (b % q), q);
+        const diff = wrap(targetGrid + offsetMsActif() / 1000 / beatSec - (b % q), q);
         phaseRef = diff * beatSec * 1000;
         if (Math.abs(diff) >= 0.002) {
           if (b < 0) {
@@ -660,10 +681,13 @@ const LINK = (() => {
 
   // [LINK] SYNC START/STOP : lecture et arrêt partagés avec les autres iPad qui l'ont aussi activé.
   async function setStartStop(on) {
-    if (kitDispo()) return kitSetStartStop(on);
     on = !!on;
+    const s = syncReg();
+    startStopVoulu = on;
+    if (s) s.linkStartStop = on;
+    if (kitDispo()) { keep(); return kitSetStartStop(on); }
     if (R.startStop === on) return true;
-    startStopVoulu = on; R.startStop = on; R.appliedTo = null;
+    R.startStop = on; R.appliedTo = null;
     if (on) {
       let maxPN = R.play.n;
       for (const q of R.peers) if (q.ss && q.pn > maxPN) maxPN = q.pn;
@@ -674,7 +698,12 @@ const LINK = (() => {
     return true;
   }
   function setQuantum(q) { L.quantum = q; keep(); tick(); }
-  function setOffset(ms) { L.offset = Math.max(-200, Math.min(200, ms | 0)); keep(); }
+  function setOffset(ms) {
+    const v = Math.max(-200, Math.min(200, Math.round(+ms || 0)));
+    L.offset = v;
+    const s = syncReg(); if (s) s.linkOffsetMs = v;
+    keep();
+  }
   async function midiNet(on) { const p = P(); if (!p) return null; try { return await p.midiNetwork(on == null ? {} : { on }); } catch (e) { return null; } }
   // [SESSIONS RÉSEAU] chaque appareil RTP-MIDI est une session distincte (le Pi : TAMBOUR-PI, chaque iPad : la sienne).
   // On les découvre par Bonjour et on se connecte explicitement à celle que l'on veut, comme le fait midimittr.
@@ -684,9 +713,11 @@ const LINK = (() => {
   return {
     activate, setEnabled, setStartStop, setQuantum, setOffset, midiNet, netList, netConnect, netDisconnect, tick, openSettings,
     get available() { const p = P(); return !!(p && ((p.linkEnable && p.linkState) || (p.localLinkStart && p.localLinkPoll))); },
+    get kit() { return kitDispo(); },
+    get moteur() { if (kitDispo() && modeActif() === 'link') return 'linkkit'; if (L.on || modeActif() === 'link') return 'repli'; return 'aucun'; },
     get on() { return kitDispo() ? K.on : L.on; }, get state() { return kitDispo() ? K.st : L.st; },
     get startStop() { return kitDispo() ? !!(K.st && K.st.startStop) : R.startStop; },
-    get quantum() { return L.quantum; }, get offset() { return L.offset; }, get err() { return kitDispo() ? (K.err || (K.st && K.st.error) || '') : L.err; },
+    get quantum() { return L.quantum; }, get offset() { return offsetMsActif(); }, get err() { return kitDispo() ? (K.err || (K.st && K.st.error) || '') : L.err; },
     // Appelé après la migration des réglages : retire l'ancien champ `on` devenu redondant.
     oublierAncienMode: keep,
     // diagnostic développeur : le natif fournit l'âge, les reconnexions et les rejets ; le JS fournit
@@ -709,21 +740,18 @@ const LINK = (() => {
   };
 })();
 
-// [SYNCHRO] un seul gestionnaire change réellement d'autorité (OFF · LINK · MIDI) : il coupe LINK
-// et le suivi de l'horloge MIDI, attend l'arrêt de l'ancien transport, puis active le nouveau.
-// L'émission d'horloge MIDI (route indépendante) n'est jamais coupée par un changement de synchro.
-// Les demandes sont sérialisées et une demande plus récente rend caduque une activation non commencée.
+// [SYNC & MIDI] gestionnaire d'autorité : LINK et EXT sont exclusifs ; SYNC OUT (out.sync) reste
+// indépendant et n'est jamais coupé par un changement d'autorité. Les demandes sont sérialisées
+// et une demande plus récente rend caduque une activation non commencée.
 const SYNCHRO = (() => {
   let generation = 0, chaine = Promise.resolve(), initialise = false;
   const LETAT = { error: '' };
   const MIDI_INDISPONIBLE = 'MIDI INDISPONIBLE';
-  const modes = typeof MODES_SYNCHRO !== 'undefined' ? MODES_SYNCHRO : ['off', 'link', 'midi'];
-  const noms = typeof NOMS_SYNCHRO !== 'undefined' ? NOMS_SYNCHRO : { off: 'OFF', link: 'LINK', midi: 'MIDI' };
-  const valide = (m) => typeof modeSynchroValide === 'function' ? modeSynchroValide(m) : modes.includes(m);
+  let cible = { link: false, ext: false, source: '' };
+  const etat = () => ST.sync || (ST.sync = (typeof syncDefaut === 'function' ? syncDefaut() : { link: false, linkStartStop: true, linkOffsetMs: 0, ext: false, extSource: '', extDelayMs: 0, repliRole: 'master' }));
   async function quiescer() {
-    // Pendant l'arrêt, plus aucun mode n'est autorisé : un message MIDI entrant ne doit pas
-    // réarmer le suivi pendant que LINK se referme (et réciproquement).
-    ST.syncMode = 'off';
+    // Pendant l'arrêt, plus aucune autorité n'est active (un message entrant ne doit pas réarmer
+    // le suivi pendant que LINK se referme, et réciproquement).
     try { TB.ext.follow(false); } catch (e) { /* moteur pas prêt */ }
     try { if (TB.sync && typeof TB.sync.tempoMaitre === 'function') TB.sync.tempoMaitre(0); } catch (e) { /* rien */ }
     try { TB.sync.set('midi', false); } catch (e) { /* rien */ }
@@ -731,9 +759,7 @@ const SYNCHRO = (() => {
     try { if (typeof MIDI !== 'undefined' && MIDI.couperSuivi) MIDI.couperSuivi(); } catch (e) { /* rien */ }
     try { await LINK.setEnabled(false); } catch (e) { /* le transport est déjà réputé arrêté */ }
   }
-  // [SYNCHRO MIDI] l'horloge ne peut fonctionner que si MIDI est actif. Le choix de cette
-  // synchro active donc MIDI automatiquement et le mémorise : un ancien « MIDI OFF » ne doit
-  // plus donner l'illusion d'une synchro réglée alors qu'aucune impulsion ne part ni n'arrive.
+  // [EXT] suivre une horloge n'est possible que si MIDI est actif : l'activation de EXT active MIDI.
   async function activerMidiSync() {
     try {
       if (typeof MIDI === 'undefined' || !MIDI.setEnabled) return false;
@@ -747,45 +773,35 @@ const SYNCHRO = (() => {
       return true;
     } catch (e) { return false; }
   }
-  async function appliquer(mode, g) {
+  async function appliquer(g) {
     LETAT.error = '';
     await quiescer();
-    // Une autre demande est arrivée pendant l'arrêt : elle établira le mode final.
+    // Une autre demande est arrivée pendant l'arrêt : elle établira l'état final.
     if (g !== generation) return true;
-    ST.syncMode = mode;
-    // SYNCHRO MIDI : le rôle pilote la route d'horloge. MAÎTRE = émission, aucun suivi de l'entrée ;
-    // ESCLAVE = réception et suivi, aucune émission (pas de renvoi de l'horloge vers son maître).
-    if (mode === 'midi') {
-      const esclave = ST.syncRole === 'slave';
-      ST.clockIn = esclave ? 1 : 0;
-      ST.clockOut = esclave ? 0 : 1;
-    }
+    const S = etat();
+    S.link = !!cible.link;
+    S.ext = !S.link && !!cible.ext;
+    S.extSource = String(cible.source || '');
     try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
     try {
-      if (mode === 'midi') {
-        if (!(await activerMidiSync())) LETAT.error = MIDI_INDISPONIBLE;
-      }
-      if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi();
-      if (mode === 'link') {
+      if (S.link) {
         const ok = await LINK.setEnabled(true);
-        if (!ok) { LETAT.error = LINK.err || 'LINK INDISPONIBLE'; }
-      } else if (mode === 'midi') {
-        if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh(ST.syncRole === 'slave');
+        if (!ok) LETAT.error = LINK.err || 'LINK INDISPONIBLE';
+      } else if (S.ext) {
+        if (!(await activerMidiSync())) LETAT.error = MIDI_INDISPONIBLE;
+        try { if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi(); } catch (e) { /* rien */ }
       }
-      CTRL.emit('sync');
+      try { CTRL.emit('sync'); } catch (e) { /* rien */ }
       return !LETAT.error;
     } catch (e) {
       LETAT.error = String((e && e.message) || e || 'ERREUR DE SYNCHRO');
       return false;
     }
   }
-  function setMode(mode) {
-    if (!valide(mode)) return Promise.resolve(false);
-    const g = ++generation;
+  function lancer(g) {
     const demande = async () => {
-      // Une demande plus récente a pris la main avant notre tour : ne pas activer un mode périmé.
       if (g !== generation) return true;
-      const ok = await appliquer(mode, g);
+      const ok = await appliquer(g);
       return (g !== generation) ? true : ok;
     };
     chaine = chaine.then(demande, demande).catch((e) => {
@@ -794,43 +810,55 @@ const SYNCHRO = (() => {
     });
     return chaine;
   }
-  // [SYNCHRO · RÔLE] changer le rôle pour LINK (sans couper la session) ou pour MIDI
-  // (le rôle bascule alors la route d'horloge : MAÎTRE émet, ESCLAVE reçoit et suit).
+  function setLink(on) {
+    const g = ++generation;
+    const S = etat();
+    cible = { link: !!on, ext: on ? false : !!S.ext, source: S.extSource || '' };
+    return lancer(g);
+  }
+  function setExt(on, source) {
+    const g = ++generation;
+    const S = etat();
+    const src = source === undefined ? (S.extSource || '') : String(source || '');
+    cible = { link: on ? false : !!S.link, ext: !!on, source: src };
+    return lancer(g);
+  }
+  // Compatibilité : ancien setMode('off'|'link'|'midi'). « midi » arme EXT ; « off » coupe les deux.
+  function setMode(mode) {
+    if (mode === 'link') return setLink(true);
+    if (mode === 'midi') return setExt(true);
+    if (mode === 'off') {
+      const g = ++generation;
+      cible = { link: false, ext: false, source: etat().extSource || '' };
+      return lancer(g);
+    }
+    return Promise.resolve(false);
+  }
+  // Repli local LINK TAMBOUR uniquement : change son rôle (LinkKit n'a pas de maître).
   async function setRole(role) {
     if (role !== 'master' && role !== 'slave') return Promise.resolve(false);
-    ST.syncRole = role;
-    if (ST.syncMode === 'midi') {
-      const esclave = role === 'slave';
-      ST.clockIn = esclave ? 1 : 0;
-      ST.clockOut = esclave ? 0 : 1;
-    }
+    etat().repliRole = role;
     try { CTRL.saveUI(); } catch (e) { /* stockage indisponible */ }
-    let roleOk = true;
-    if (ST.syncMode === 'midi') {
-      roleOk = await activerMidiSync();
-      LETAT.error = roleOk ? '' : MIDI_INDISPONIBLE;
-    }
-    if (ST.syncMode === 'link') { try { LINK.tick(); } catch (e) { /* rien */ } }
-    else if (ST.syncMode === 'midi') {
-      try { if (typeof MIDI !== 'undefined' && MIDI.rafraichirSuivi) MIDI.rafraichirSuivi(); } catch (e) { /* rien */ }
-      try { if (typeof MIDI !== 'undefined' && MIDI.clockOutRefresh) MIDI.clockOutRefresh(role === 'slave'); } catch (e) { /* rien */ }
-    }
+    try { if (etat().link && LINK.moteur === 'repli') LINK.tick(); } catch (e) { /* rien */ }
     try { CTRL.emit('sync'); } catch (e) { /* rien */ }
-    return roleOk;
+    return true;
   }
-  // Au démarrage, seul le mode persisté est appliqué. Un ancien lien actif n'est pas relancé en OFF/SEND/RECEIVE.
   function init() {
     if (initialise) return chaine;
     initialise = true;
     try { LINK.oublierAncienMode(); } catch (e) { /* rien */ }
     if (generation > 0) return chaine;
-    return setMode(valide(ST.syncMode) ? ST.syncMode : 'off');
+    const S = etat();
+    const g = ++generation;
+    cible = { link: !!S.link, ext: !S.link && !!S.ext, source: S.extSource || '' };
+    return lancer(g);
   }
   return {
-    modes, noms,
-    setMode, setRole, init,
-    get mode() { return ST.syncMode; }, get role() { return ST.syncRole === 'slave' ? 'slave' : 'master'; },
-    get label() { return noms[ST.syncMode] || 'OFF'; },
+    setLink, setExt, setMode, setRole, init,
+    get mode() { const S = etat(); return S.link ? 'link' : S.ext ? 'midi' : 'off'; },
+    get link() { return !!etat().link; }, get ext() { return !!etat().ext; },
+    get role() { return etat().repliRole === 'slave' ? 'slave' : 'master'; },
+    get label() { const S = etat(); return S.link ? 'LINK' : S.ext ? 'EXT' : 'OFF'; },
     get error() { return LETAT.error; }
   };
 })();

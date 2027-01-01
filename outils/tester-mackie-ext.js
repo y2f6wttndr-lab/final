@@ -52,7 +52,7 @@ assert.deepStrictEqual(appels[appels.length - 1].data, [0xBE, 38, 0]);
 
 // Le vrai chemin d’entrée MIDI doit appeler MACKIE_EXT avant le rejet des messages système.
 const midi = fs.readFileSync(path.join(ROOT, 'interface/midi.js'), 'utf8');
-assert.ok(midi.includes("if (s === 0xF0) { if (typeof MACKIE_EXT !== 'undefined' && MACKIE_EXT.recv(data, x)) return; }"),
+assert.ok(midi.includes("if (s === 0xF0) { if (pIn.remote && typeof MACKIE_EXT !== 'undefined' && MACKIE_EXT.recv(data, x)) return; }"),
   'midi.js doit remettre le SysEx Mackie étendu au décodeur avant de l’ignorer');
 assert.ok(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').includes('<script src="interface/ui-mackie-ext.js"></script>'), 'ui-mackie-ext.js doit être chargé');
 console.log('✓ Mackie étendu : codec SysEx, trames invalides, rejeu nommé et source conservée');
