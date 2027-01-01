@@ -880,11 +880,20 @@ function extPulse(t){
 // réellement à tPerf ; beat() reste inchangé pour ses autres usages.
 const SORTIE_AUDIBLE = { ctx: null, brut: [], i: 0, off: 0, mode: '', latence: null, trace: '' };
 
+// [PROFIL AUDIO] Variante par génération d'iOS, renseignée par ui-base (UI.audioProfil).
+// ios17 : ctx.outputLatency non fiable/absent et getOutputTimestamp ignoré (repli natif + filtre).
+// ios18 : chemin standard (getOutputTimestamp vérifié, outputLatency s'il existe).
+// '' : aucun profil (navigateur non iOS ou détection pas encore faite) = comportement d'origine.
+function profilVarianteAudio() {
+  try { return (typeof UI !== 'undefined' && UI && UI.audioProfil && UI.audioProfil.variante) || ''; } catch (e) { return ''; }
+}
+
 function latenceAudio() {
   let base = 0, systeme = 0, natif = 0, tamponNatif = 0;
+  const variante = profilVarianteAudio();
   if (ctx) {
     if (Number.isFinite(ctx.baseLatency) && ctx.baseLatency > 0) base = ctx.baseLatency;
-    if (Number.isFinite(ctx.outputLatency) && ctx.outputLatency > 0) systeme = ctx.outputLatency;
+    if (variante !== 'ios17' && Number.isFinite(ctx.outputLatency) && ctx.outputLatency > 0) systeme = ctx.outputLatency;
   }
   try {
     if (typeof UI !== 'undefined' && UI) {
@@ -924,13 +933,14 @@ function positionAudible(tPerf) {
   SORTIE_AUDIBLE.off = off;
   const rendu = (p - off) / 1000;
   const lat = latenceAudio();
+  const variante = profilVarianteAudio();
   let cAudible = null, mode = 'filtre';
 
   // getOutputTimestamp() donne directement l'instant de RENDU dont le son sort
   // maintenant. Safari a déjà annoncé des valeurs qui donnent en fait la position de
   // rendu, sans la latence (bug WebKit). On ne le croit que si le retard qu'il annonce
   // est cohérent avec la latence audio connue : sinon on garde le filtre + latence.
-  if (typeof ctx.getOutputTimestamp === 'function') {
+  if (variante !== 'ios17' && typeof ctx.getOutputTimestamp === 'function') {
     let ts = null;
     try { ts = ctx.getOutputTimestamp(); } catch (e) { /* API absente ou en échec : repli */ }
     if (ts && Number.isFinite(ts.contextTime) && Number.isFinite(ts.performanceTime) && ts.performanceTime > 0 && ts.contextTime >= 0) {
@@ -954,14 +964,15 @@ function positionAudible(tPerf) {
 
   // Un journal par changement de mode ou de latence : de quoi diagnostiquer sur iPad
   // sans instrumenter à la main (RÉGLAGES › DÉVELOPPEUR, ou TB.transport.audioTiming()).
-  const trace = mode + '/' + Math.round(lat.base * 1e4) + '/' + Math.round(lat.systeme * 1e4) + '/' + Math.round(lat.total * 1e4);
+  const trace = mode + '/' + Math.round(lat.base * 1e4) + '/' + Math.round(lat.systeme * 1e4) + '/' + Math.round(lat.total * 1e4) + '/' + variante;
   if (trace !== SORTIE_AUDIBLE.trace) {
     SORTIE_AUDIBLE.trace = trace;
     try {
       if (typeof DEV !== 'undefined' && DEV && typeof DEV.note === 'function') DEV.note('son', 'LINK position audible : ' + (mode === 'sortie' ? 'getOutputTimestamp' : 'filtre horloge + latence de sortie'), {
         mode, userAgent: (typeof navigator !== 'undefined' && navigator.userAgent) || '', frequence: ctx.sampleRate,
         baseLatencyMs: +(lat.base * 1000).toFixed(2), outputLatencyMs: +(lat.systeme * 1000).toFixed(2),
-        nativeLatencyMs: +(lat.natif * 1000).toFixed(2), latenceRetenueMs: +(lat.total * 1000).toFixed(2), offsetPerfCtxMs: +SORTIE_AUDIBLE.off.toFixed(2)
+        nativeLatencyMs: +(lat.natif * 1000).toFixed(2), latenceRetenueMs: +(lat.total * 1000).toFixed(2), offsetPerfCtxMs: +SORTIE_AUDIBLE.off.toFixed(2),
+        profil: variante
       });
     } catch (e) { /* journal facultatif */ }
   }
@@ -985,7 +996,8 @@ function audioTiming(tPerf) {
   return { mode: SORTIE_AUDIBLE.mode || '—', userAgent: (typeof navigator !== 'undefined' && navigator.userAgent) || '',
     sampleRate: ctx ? ctx.sampleRate : null, baseLatencyMs: +(lat.base * 1000).toFixed(2), outputLatencyMs: +(lat.systeme * 1000).toFixed(2),
     nativeLatencyMs: +(lat.natif * 1000).toFixed(2), latenceRetenueMs: +(lat.total * 1000).toFixed(2),
-    offsetPerfCtxMs: +(SORTIE_AUDIBLE.off || 0).toFixed(2), getOutputTimestamp: ts, positionAudible: c };
+    offsetPerfCtxMs: +(SORTIE_AUDIBLE.off || 0).toFixed(2), getOutputTimestamp: ts, positionAudible: c,
+    profil: profilVarianteAudio() };
 }
 /* TAMBOUR·5 — moteur · Tonalité : gammes, note racine, transposition.
  * Morceau du moteur : assemblé avec les autres dans www/moteur/moteur.js par « node outils/assembler.js » (voir sources/moteur/LISEZMOI.md).

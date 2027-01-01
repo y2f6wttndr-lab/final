@@ -463,6 +463,7 @@ const DEV = (() => {
     return { t: Date.now(), iso: new Date().toISOString(),
       mode: st.syncMode || '', role: st.syncRole || '', clockIn: st.clockIn ? 1 : 0, clockOut: st.clockOut ? 1 : 0,
       bpm: +TB.S.bpm, playing: !!TB.playing, beat: bt, beatAudible: ba, audio: at,
+      profil: (typeof UI !== 'undefined' && UI.audioProfil) ? { choix: UI.audioProfil.choix, variante: UI.audioProfil.variante, version: UI.audioProfil.version, modele: UI.audioProfil.modele } : null,
       midi: m ? { actif: !!m.actif, source: m.syncSource || '', sourceNom: m.syncSourceName || '',
         ageMs: m.syncLockAge == null ? null : +(+m.syncLockAge).toFixed(1),
         clockFollow: m.clockFollow | 0, clock: m.clock | 0 } : null };
@@ -493,6 +494,20 @@ const DEV = (() => {
     const latRes = h('pre', { class: 'dev-res' }, 'LATENCE DVS : AUCUNE MESURE');
     const direct = h('span', { class: 'rtxt' }, '');
     const syncDiag = h('pre', { class: 'dev-res' }, 'SYNCHRO : AUCUNE MESURE');
+    // [PROFIL AUDIO] variante par génération d'iOS : AUTO (détectée) ou forçage pour les tests.
+    const profRes = h('pre', { class: 'dev-res' }, 'PROFIL AUDIO/SYNC : —');
+    K.live(() => {
+      const p = (typeof UI !== 'undefined' && UI.audioProfil) || {};
+      const f = (v) => Number.isFinite(+v) && +v > 0 ? (+v).toFixed(2).replace('.', ',') : '—';
+      const v = p.variante === 'ios17' ? 'iOS 17' : p.variante === 'ios18' ? 'iOS 18+/26' : 'STANDARD';
+      const t = 'PROFIL AUDIO/SYNC · CHOIX ' + String(p.choix || 'auto').toUpperCase() + ' · VARIANTE ' + v
+        + ' · ' + (p.version || 'VERSION ?') + (p.modele ? ' · ' + p.modele : '')
+        + ' · GRAPHE ' + (p.graphe || '—') + ' Hz · SORTIE ' + (p.materiel || '—') + ' Hz'
+        + ' · BASE ' + f(p.baseMs) + ' / SORTIE ' + f(p.sortieMs) + ' / RETENUE ' + f(p.retenueMs) + ' ms'
+        + ' · LATENCE ' + String(p.sourceLatence || '—').toUpperCase()
+        + (p.date ? ' · ' + p.date.slice(11, 19) + ' UTC' : '');
+      if (profRes.textContent !== t) profRes.textContent = t;
+    });
     K.live(() => {
       const mode = typeof SYNCHRO !== 'undefined' ? SYNCHRO.label : 'OFF';
       const n = (v, u, d) => Number.isFinite(v) ? (Number.isInteger(v) ? v : v.toFixed(d == null ? 1 : d)) + u : '—';
@@ -585,6 +600,13 @@ const DEV = (() => {
     });
     return [
       K.line('SYNCHRO · DIAGNOSTIC', syncDiag),
+      K.line('PROFIL AUDIO/SYNC', seg(['AUTO', 'iOS 17', 'iOS 18+'], UI.audioProfil && UI.audioProfil.choix === 'ios17' ? 1 : UI.audioProfil && UI.audioProfil.choix === 'ios18' ? 2 : 0, (x) => {
+        const c = x === 1 ? 'ios17' : x === 2 ? 'ios18' : 'auto';
+        if (UI.profilAudio) UI.profilAudio.maj(c);
+        note('app', 'profil audio/sync : ' + c);
+      }), K.btn('RE-DÉTECTER', () => { if (UI.profilAudio) UI.profilAudio.maj(); note('app', 'profil audio/sync : redétecté'); }),
+      h('span', { class: 'rnote' }, 'AUTO = VARIANTE DÉTECTÉE À CHAQUE LANCEMENT ET À CHAQUE REPRISE AUDIO (VERSION NATIVE + CAPACITÉS). iOS 17 = REPLI NATIF, getOutputTimestamp IGNORÉ ; iOS 18+ = CHEMIN STANDARD. FORÇAGE POUR LES TESTS ; CHOIX GARDÉ HORS SAUVEGARDE DES RÉGLAGES.')),
+      profRes,
       ...(typeof LEARNLOCK !== 'undefined' ? LEARNLOCK.panel(K) : []),
       ...(typeof FXDEV !== 'undefined' ? FXDEV.panel(K) : []),
       ...polyLigne,
