@@ -531,7 +531,9 @@ def main():
         outliers = [{"beat": b["beat"], "offset_ms": b["offset_ms"]} for b in beats
                     if abs(b["offset_ms"] - med) > a.outlier_ms]
 
+    debut_unix = round(time.time() - (time.perf_counter() - t_start), 6)
     result = {"label": a.label, "scenario": a.scenario, "ipad": a.ipad, "bpm": a.bpm,
+              "debut_unix": debut_unix,
               "mode": "listen" if a.listen else "master", "threshold": a.threshold,
               "max_level": a.max_level,
               "capture_s": round(dur, 3), "samplerate": a.samplerate, "clicks": len(beats),

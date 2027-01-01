@@ -504,8 +504,11 @@ const REG = (() => {
         if (d.outs) roles.push('SORTIE');
         if (d.smc) roles.push('SMC');
         if (d.virtuel) roles.push('VIRTUEL');
-        const ligne = h('div', { class: 'midi-appareil' },
-          h('div', { class: 'midi-app-nom' }, h('b', {}, d.name), h('span', { class: 'rnote midi-meta' }, roles.join(' · ') || 'MIDI')),
+        const onSeg = seg(['ON', 'OFF'], d.on ? 0 : 1, (v) => { MIDI.setDeviceOn(d.key, v === 0); rev = -1; });
+        const dirSeg = seg(['IN', 'OUT', 'IN+OUT'], d.dir === 'in' ? 0 : d.dir === 'out' ? 1 : 2, (v) => { MIDI.setDeviceDir(d.key, ['in', 'out', 'both'][v]); rev = -1; });
+        const ligne = h('div', { class: 'midi-appareil' + (d.on ? '' : ' coupe') },
+          h('div', { class: 'midi-app-nom' }, h('b', {}, d.name), h('span', { class: 'rnote midi-meta' }, roles.join(' · ') || 'MIDI'),
+            h('div', { class: 'midi-app-ctl' }, onSeg, dirSeg)),
           h('span', { class: 'midi-act', title: 'La diode s’allume à chaque message MIDI reçu de cet appareil' }, diodeRx, nbRx),
           h('span', { class: 'midi-act', title: 'La diode s’allume à chaque message MIDI envoyé à cet appareil' }, diodeTx, nbTx));
         lignes.set(d.key, { d, diodeRx, diodeTx, nbRx, nbTx, ligne });
@@ -533,9 +536,11 @@ const REG = (() => {
           await MIDI.setEnabled(!!v);
           open('midi');
         }), st),
-        line('APPAREILS CONNECTÉS', h('span', { class: 'rnote' }, 'La diode s’allume à chaque message MIDI. Les compteurs repartent à zéro quand l’appareil est débranché ou l’app rechargée.')),
+        line('APPAREILS CONNECTÉS', btn('COUPER LES APPAREILS', () => { MIDI.couperAppareils(); rev = -1; }),
+          btn('TOUT RÉACTIVER', () => { MIDI.reactiverAppareils(); rev = -1; }),
+          h('span', { class: 'rnote' }, 'ON/OFF et IN/OUT s’appliquent PAR APPAREIL (IN = entrées seules, OUT = sorties seules, IN+OUT = les deux). La diode s’allume à chaque message MIDI. Les compteurs repartent à zéro quand l’appareil est débranché ou l’app rechargée.')),
         liste,
-        h('p', { class: 'rpara' }, 'Un appareil MIDI branché est reconnu automatiquement. Le SMC-Mixer est pris en charge en mode Mackie automatique.')
+        h('p', { class: 'rpara' }, 'Un appareil MIDI branché est reconnu automatiquement. Le SMC-Mixer est pris en charge en mode Mackie automatique. Un appareil sur OFF ne reçoit ni n’émet plus rien (horloge comprise) ; IN/OUT filtre ses entrées ou ses sorties sans le débrancher.')
       ];
     },
     pages() {

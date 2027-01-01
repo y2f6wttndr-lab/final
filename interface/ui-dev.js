@@ -466,7 +466,8 @@ const DEV = (() => {
       profil: (typeof UI !== 'undefined' && UI.audioProfil) ? { choix: UI.audioProfil.choix, variante: UI.audioProfil.variante, version: UI.audioProfil.version, modele: UI.audioProfil.modele } : null,
       midi: m ? { actif: !!m.actif, source: m.syncSource || '', sourceNom: m.syncSourceName || '',
         ageMs: m.syncLockAge == null ? null : +(+m.syncLockAge).toFixed(1),
-        clockFollow: m.clockFollow | 0, clock: m.clock | 0 } : null };
+        clockFollow: m.clockFollow | 0, clock: m.clock | 0 } : null,
+      ext: (typeof tr.extDiag === 'function' ? tr.extDiag() : null) };
   }
   setInterval(() => {
     if (!sondeSynchroOn || typeof TB === 'undefined' || !TB.S) return;
@@ -494,6 +495,7 @@ const DEV = (() => {
     const latRes = h('pre', { class: 'dev-res' }, 'LATENCE DVS : AUCUNE MESURE');
     const direct = h('span', { class: 'rtxt' }, '');
     const syncDiag = h('pre', { class: 'dev-res' }, 'SYNCHRO : AUCUNE MESURE');
+    const mapDiag = h('pre', { class: 'dev-res' }, 'MAPPING AUDIBLE : EN ATTENTE DE SONDE');
     // [PROFIL AUDIO] variante par génération d'iOS : AUTO (détectée) ou forçage pour les tests.
     const profRes = h('pre', { class: 'dev-res' }, 'PROFIL AUDIO/SYNC : —');
     K.live(() => {
@@ -527,8 +529,26 @@ const DEV = (() => {
       const sd = syDernier;
       if (sd) t += '\nSONDE · ' + sd.iso.slice(11, 19) + ' · BPM ' + sd.bpm + ' · LECTURE ' + (sd.playing ? 'OUI' : 'NON')
         + ' · AUDIO ' + (sd.audio ? sd.audio.mode + ' base ' + sd.audio.baseLatencyMs + ' / sortie ' + sd.audio.outputLatencyMs + ' / retenue ' + sd.audio.latenceRetenueMs + ' ms' : '—')
-        + (sd.midi && sd.midi.source ? ' · SOURCE ' + (sd.midi.sourceNom || sd.midi.source) + ' · ÂGE ' + sd.midi.ageMs + ' ms' : '');
+        + (sd.midi && sd.midi.source ? ' · SOURCE ' + (sd.midi.sourceNom || sd.midi.source) + ' · ÂGE ' + sd.midi.ageMs + ' ms' : '')
+        + (Number.isFinite(sd.beat) && Number.isFinite(sd.beatAudible) ? ' · beatAudible−beat ' + ((sd.beatAudible - sd.beat) * 60000 / (sd.bpm || 120)).toFixed(1) + ' ms' : '');
       if (syncDiag.textContent !== t) syncDiag.textContent = t;
+    });
+    K.live(() => {
+      const sd = syDernier;
+      let t = 'MAPPING AUDIBLE : EN ATTENTE DE SONDE (DÉVELOPPEUR › SONDE SYNCHRO)';
+      if (sd && sd.ext) {
+        const e = sd.ext.ext || {}, so = sd.ext.sortie || {}, bpm = sd.bpm || 120;
+        const diff = (Number.isFinite(sd.beat) && Number.isFinite(sd.beatAudible)) ? (sd.beatAudible - sd.beat) * 60000 / bpm : null;
+        const err = (e.err && e.err.length) ? e.err[e.err.length - 1] * 1000 : null;
+        t = 'beatAudible−beat ' + (diff == null ? '—' : diff.toFixed(1) + ' ms') + ' (attendu ≈ −latenceRetenue)'
+          + '\nEXT.off ' + (e.off == null ? '—' : e.off + ' ms') + ' · anc ' + (e.anc == null ? '—' : e.anc)
+          + ' · n ' + (e.n == null ? '—' : e.n) + ' · p0 ' + (e.p0 == null ? '—' : e.p0)
+          + ' · erreur de phase ' + (err == null ? '—' : err.toFixed(2) + ' ms')
+          + ' · décalage ' + (e.decalageMs == null ? '—' : e.decalageMs + ' ms')
+          + '\nSORTIE.off ' + (so.off == null ? '—' : so.off + ' ms') + ' · mode ' + (so.mode || '—')
+          + ' · fenêtre ' + (so.brut == null ? '—' : so.brut) + ' · écarts ' + (e.offB == null ? '—' : e.offB);
+      }
+      if (mapDiag.textContent !== t) mapDiag.textContent = t;
     });
     const jl = h('pre', { class: 'dev-res dev-journal' });
     const showJ = () => { jl.textContent = J.slice(-60).reverse().map((e) => e.t.slice(5, 19).replace('T', ' ') + '  ' + e.type.toUpperCase() + '  ' + e.msg).join('\n') || 'JOURNAL VIDE'; };
@@ -607,6 +627,13 @@ const DEV = (() => {
       }), K.btn('RE-DÉTECTER', () => { if (UI.profilAudio) UI.profilAudio.maj(); note('app', 'profil audio/sync : redétecté'); }),
       h('span', { class: 'rnote' }, 'AUTO = VARIANTE DÉTECTÉE À CHAQUE LANCEMENT ET À CHAQUE REPRISE AUDIO (VERSION NATIVE + CAPACITÉS). iOS 17 = REPLI NATIF, getOutputTimestamp IGNORÉ ; iOS 18+ = CHEMIN STANDARD. FORÇAGE POUR LES TESTS ; CHOIX GARDÉ HORS SAUVEGARDE DES RÉGLAGES.')),
       profRes,
+      K.line('MAPPING AUDIBLE', K.btn('RE-CALER', () => {
+        if (TB.transport && typeof TB.transport.resetAudioMapping === 'function') {
+          TB.transport.resetAudioMapping();
+          note('app', 'mapping audio perf↔currentTime recalé');
+          toast('MAPPING AUDIO RECALÉ');
+        } else toast('RECALAGE INDISPONIBLE');
+      }), mapDiag, h('span', { class: 'rnote' }, 'RÉ-ACQUIERT LA CORRESPONDANCE performance.now() ↔ ctx.currentTime SANS ATTENDRE L’EXPIRATION DU MINIMUM GLISSANT (32 MESURES). À UTILISER APRÈS UN SAUT/INTERRUPTION AUDIO SI LA POSITION AUDIBLE SEMBLE DÉCALÉE. LA SONDE PUBLIE DÉSORMAIS EXT.off, L’ANCRAGE, L’ERREUR DE PHASE ET SORTIE.off.')),
       ...(typeof LEARNLOCK !== 'undefined' ? LEARNLOCK.panel(K) : []),
       ...(typeof FXDEV !== 'undefined' ? FXDEV.panel(K) : []),
       ...polyLigne,

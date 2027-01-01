@@ -44,7 +44,7 @@ function contexteMidi(avecWebMidi, modePont, ports) {
     navigator, window: modePont ? { TambourMIDI: { mode: modePont } } : {},
     ST,
     UI: { toast() {}, closePop() {} }, TB,
-    CTRL: { emit() {}, record() { return 0; }, recordEnd() {}, label: (x) => x, fire() {} }
+    CTRL: { emit() {}, saveSoon() {}, record() { return 0; }, recordEnd() {}, label: (x) => x, fire() {} }
   });
   for (const f of ['interface/outils-communs.js', 'interface/etat.js', 'interface/midi.js']) {
     vm.runInContext(lire(f), ctx, { filename: f });
@@ -197,6 +197,35 @@ for (const attendu of ['.midi-appareils', '.midi-appareil.actif', '.midi-led', '
   d = t.MIDI.devices.find((x) => x.key === cle);
   assert.strictEqual(d.txDernier, 0, 'le message envoyé doit horodater l’indicateur ENVOYÉ');
   assert.strictEqual(d.txN, 1);
+
+  // [FILTRE PAR APPAREIL] ON/OFF et IN/OUT par appareil, et coupure/réactivation globales.
+  assert.strictEqual(t.MIDI.devices.find((x) => x.key === cle).on, 1, 'appareil actif par défaut');
+  assert.strictEqual(t.MIDI.devices.find((x) => x.key === cle).dir, 'both', 'sens par défaut : IN+OUT');
+  t.MIDI.setDeviceOn(cle, false);
+  assert.strictEqual(t.MIDI.devices.find((x) => x.key === cle).on, 0, 'ON/OFF : appareil coupé');
+  const rxAvantOff = t.MIDI.devices.find((x) => x.key === cle).rxN;
+  t.MIDI.test.onMsg([0x90, 60, 100], t.MIDI.ins[0], 0);
+  assert.strictEqual(t.MIDI.devices.find((x) => x.key === cle).rxN, rxAvantOff, 'appareil OFF : aucun message reçu');
+  const txAvantOff = recus.length;
+  assert.strictEqual(t.MIDI.envoyer('', [0x90, 61, 100]), 0, 'appareil OFF : aucune sortie');
+  assert.strictEqual(recus.length, txAvantOff, 'appareil OFF : rien envoyé');
+  t.MIDI.setDeviceOn(cle, true);
+  assert.strictEqual(t.MIDI.envoyer('', [0x90, 61, 100]), 1, 'appareil réactivé : sortie de nouveau utilisée');
+  t.MIDI.setDeviceDir(cle, 'in');
+  assert.strictEqual(t.MIDI.envoyer('', [0x90, 62, 100]), 0, 'IN : sorties filtrées');
+  const rxAvantIn = t.MIDI.devices.find((x) => x.key === cle).rxN;
+  t.MIDI.test.onMsg([0x90, 62, 100], t.MIDI.ins[0], 0);
+  assert.strictEqual(t.MIDI.devices.find((x) => x.key === cle).rxN, rxAvantIn + 1, 'IN : entrées conservées');
+  t.MIDI.setDeviceDir(cle, 'out');
+  const rxAvantOut = t.MIDI.devices.find((x) => x.key === cle).rxN;
+  t.MIDI.test.onMsg([0x90, 63, 100], t.MIDI.ins[0], 0);
+  assert.strictEqual(t.MIDI.devices.find((x) => x.key === cle).rxN, rxAvantOut, 'OUT : entrées filtrées');
+  assert.strictEqual(t.MIDI.envoyer('', [0x90, 63, 100]), 1, 'OUT : sorties conservées');
+  t.MIDI.setDeviceDir(cle, 'both');
+  t.MIDI.couperAppareils();
+  assert.strictEqual(t.MIDI.devices.find((x) => x.key === cle).on, 0, 'COUPER LES APPAREILS : appareil éteint');
+  t.MIDI.reactiverAppareils();
+  assert.strictEqual(t.MIDI.devices.find((x) => x.key === cle).on, 1, 'TOUT RÉACTIVER : appareil rallumé');
 
   // [HORLOGE MIDI] émission et réception sont des routes indépendantes de la SYNCHRO.
   // En LINK (même ESCLAVE), TAMBOUR émet l'horloge vers les sorties MIDI (jamais le SMC).
