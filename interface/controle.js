@@ -618,6 +618,7 @@ const CTRL = (() => {
         S.linkOffsetMs = Math.max(-200, Math.min(200, Math.round(+S.linkOffsetMs || 0)));
         S.extDelayMs = Math.max(-200, Math.min(200, Math.round(+S.extDelayMs || 0)));
         S.repliRole = S.repliRole === 'slave' ? 'slave' : 'master';
+        if (S.link && S.ext) S.ext = false;   // LINK et EXT ne sont jamais actifs ensemble
         normaliserPorts(false, false);
       } else {
         let legacyIn = o.clockIn ? 1 : 0, legacyOut = o.clockOut ? 1 : 0;

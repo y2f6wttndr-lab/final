@@ -120,6 +120,9 @@ assert.strictEqual(ST.ctrls.a.in.sync, true);
 assert.strictEqual(ST.ctrls.a.in.track, false);
 assert.strictEqual(ST.ctrls.a.out.clockDelayMs, 7, 'modèle 4 : délai d’horloge par port conservé');
 stockage['tambour5.midiOffset'] = '';
+charger({ syncModel: 4, sync: { link: true, linkStartStop: true, linkOffsetMs: 0, ext: true, extSource: 'x', extDelayMs: 0, repliRole: 'master' }, ctrls: {} });
+assert.strictEqual(ST.sync.link, true);
+assert.strictEqual(ST.sync.ext, false, 'LINK et EXT ne restent jamais actifs ensemble');
 
 // 1. LinkKit : tous pairs égaux, aucun geste local verrouillé.
 reset(); syncNeuve(); ST.sync.link = true; verrouMidi(true);
