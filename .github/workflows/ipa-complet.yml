@@ -41,6 +41,8 @@ jobs:
           node-version: 22
       - name: Installer les dépendances
         run: npm ci --no-audit --no-fund
+      - name: Générer le fichier unique (requis par les tests)
+        run: python3 outils/fichier-unique.py
       - name: Tous les contrôles (assemblage, application, MIDI natif, tests, style)
         run: node outils/verifier-tout.js
 

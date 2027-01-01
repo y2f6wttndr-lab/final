@@ -37,6 +37,7 @@ et [CREDITS.md](CREDITS.md) pour les crédits et licences.
 
 - **Node.js ≥ 22**
 - **npm**
+- **Python 3** (pour `npm run unique`, le fichier unique requis par certains tests)
 - Pour fabriquer l'IPA : macOS + Xcode (la CI utilise `macos-26`).
 
 ## Installation
