@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>TAMBOUR·5 — lecture audio iPad</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+  :root { color-scheme: dark; --or: #ffb13d; --papier: #16110c; --trait: #4a3a26; }
+  html, body { margin: 0; min-height: 100%; background: var(--papier); color: #f3e6cf; font: 600 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 18px 16px 40px; }
+  h1 { font-size: 22px; letter-spacing: .08em; color: var(--or); }
+  p, li { color: #d8c5a8; }
+  .bloc { border: 1px solid var(--trait); border-radius: 8px; padding: 12px; margin: 12px 0; background: #1d1711; }
+  .ligne { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
+  .lbl { width: 150px; color: var(--or); font-size: 12px; letter-spacing: .08em; }
+  button { border: 1px solid var(--or); background: #2a1f14; color: #ffd89b; padding: 8px 10px; border-radius: 4px; font: inherit; }
+  pre { white-space: pre-wrap; word-break: break-word; background: #0d0a07; border: 1px solid var(--trait); padding: 10px; border-radius: 6px; font-size: 12px; }
+  .note { font-size: 12px; color: #a99274; }
+</style>
+</head>
+<body>
+<main>
+  <h1>TAMBOUR·5 — LECTURE AUDIO iPAD</h1>
+  <p>Lit la fréquence, le tampon et la latence réellement accordés par iOS, sans lancer l'interface. Ouvre cette page dans l'IPA ou dans Chrome, puis touche DÉMARRER.</p>
+
+  <div class="bloc">
+    <div class="ligne"><button id="start">DÉMARRER</button><button id="stop">ARRÊTER</button><button id="copy">COPIER LE RAPPORT</button></div>
+    <div class="ligne"><span class="lbl">ÉTAT</span><span id="etat">ARRÊTÉ</span></div>
+  </div>
+
+  <div class="bloc">
+    <div class="ligne"><span class="lbl">TAMPON NATIF</span><span id="obtenu">—</span></div>
+    <div class="ligne"><span class="lbl">CONTEXTE</span><span id="contexte">—</span></div>
+    <div class="ligne"><span class="lbl">APPAREIL</span><span id="appareil">—</span></div>
+    <div class="ligne"><span class="lbl">DÉCROCHAGES</span><span id="gaps">—</span></div>
+  </div>
+
+  <pre id="rapport">AUCUN TEST</pre>
+  <p class="note">Le graphe Web Audio tourne à 48 000 Hz fixe (comme l'application) ; le tampon matériel est demandé dans RÉGLAGES › AUDIO et iOS/WebKit décide. Cette page lit les valeurs réelles. Sur PC, le module natif est absent : seuls les chiffres du navigateur sont affichés.</p>
+</main>
+<script>
+(() => {
+  'use strict';
+  const Q = new URLSearchParams(location.search);
+  let ctx = null, osc = null, gain = null, timer = null, gaps = 0, last = 0, infosNatif = null;
+
+  const $ = (id) => document.getElementById(id);
+  const ms = (x) => (x == null ? '—' : (+x).toFixed(1).replace('.', ',') + ' ms');
+  const natif = () => window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TambourNatif;
+
+  async function lireNatif() {
+    const N = natif();
+    if (!N || !N.devInfo) return null;
+    try { return await N.devInfo(); } catch (e) { return { erreur: e.message }; }
+  }
+  function montrerNatif(d) {
+    infosNatif = d || null;
+    if (!d) { $('obtenu').textContent = 'NAVIGATEUR : ' + ms(ctx && (ctx.baseLatency || 0) * 1000); $('appareil').textContent = navigator.userAgent; return; }
+    const f = d.frequenceMaterielle, t = d.tamponMs;
+    $('obtenu').textContent = t != null ? ms(t) + (f ? ' @ ' + Math.round(f) + ' Hz' : '') + (f && t != null ? ' · ' + Math.round(t / 1000 * f) + ' éch.' : '') : '—';
+    $('appareil').textContent = [d.modele, d.systeme, d.sorties && d.sorties.length ? d.sorties.join(' · ') : ''].filter(Boolean).join(' · ') || navigator.userAgent;
+  }
+  async function rapport() {
+    const d = infosNatif || await lireNatif();
+    const R = {
+      format: 'tambour5-audio-test-page', version: 2, date: new Date().toISOString(),
+      natif: d,
+      contexte: ctx ? { frequence: ctx.sampleRate, etat: ctx.state, latenceBaseMs: ctx.baseLatency ? +(ctx.baseLatency * 1000).toFixed(1) : null, latenceSortieMs: ctx.outputLatency ? +(ctx.outputLatency * 1000).toFixed(1) : null } : null,
+      decrochages: gaps,
+      ua: navigator.userAgent, ecran: screen.width + '×' + screen.height
+    };
+    $('rapport').textContent = JSON.stringify(R, null, 2);
+    return R;
+  }
+  $('start').onclick = async () => {
+    if (ctx) await $('stop').onclick();
+    $('etat').textContent = 'DÉMARRAGE…';
+    try {
+      const N = natif();
+      try { if (N && N.sessionPlayback) await N.sessionPlayback(); } catch (e) { /* rien */ }
+      // [FRÉQUENCE] graphe fixe 48 000 Hz comme l'application (WebKit rééchantillonne si la sortie matérielle diffère).
+      const co = { latencyHint: 'interactive', sampleRate: 48000 };
+      try { ctx = new AudioContext(co); }
+      catch (e) { delete co.sampleRate; ctx = new AudioContext(co); }
+      await ctx.resume();
+      osc = ctx.createOscillator(); gain = ctx.createGain(); gain.gain.value = 0.03;
+      osc.frequency.value = 220; osc.connect(gain); gain.connect(ctx.destination); osc.start();
+      last = performance.now(); gaps = 0;
+      timer = setInterval(() => { const n = performance.now(); if (n - last > 80) gaps++; last = n; $('gaps').textContent = String(gaps); }, 20);
+      montrerNatif(await lireNatif());
+      document.documentElement.dataset.ctx = ctx.sampleRate + '/' + ctx.state;
+      $('contexte').textContent = ctx.sampleRate + ' Hz · ' + ctx.state + ' · BASE ' + ms((ctx.baseLatency || 0) * 1000) + ' · SORTIE ' + ms((ctx.outputLatency || 0) * 1000);
+      $('etat').textContent = 'EN MARCHE';
+      await rapport();
+    } catch (e) { $('etat').textContent = 'ÉCHEC : ' + e.message; }
+  };
+  $('stop').onclick = async () => {
+    clearInterval(timer); timer = null;
+    try { if (osc) osc.stop(); } catch (e) {}
+    try { if (gain) gain.disconnect(); } catch (e) {}
+    try { if (ctx) await ctx.close(); } catch (e) {}
+    ctx = null; osc = null; gain = null; $('etat').textContent = 'ARRÊTÉ';
+  };
+  $('copy').onclick = async () => { await rapport(); try { await navigator.clipboard.writeText($('rapport').textContent); $('etat').textContent = 'RAPPORT COPIÉ'; } catch (e) { $('etat').textContent = 'COPIE IMPOSSIBLE'; } };
+  if (Q.get('auto') === '1') setTimeout(() => $('start').click(), 150);
+})();
+</script>
+</body>
+</html>

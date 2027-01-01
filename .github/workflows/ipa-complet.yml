@@ -1,0 +1,146 @@
+# TAMBOUR BATTERIE COMPLÈTE — fabrique l'IPA ad hoc (entitlement multicast) de la version complète (rôle unique FULL BUNDLE).
+#
+#   push sur main/master → vérification puis IPA TAMBOUR BATTERIE (artefact, 30 jours)
+#   tag v1.2.0          → en plus, release GitHub avec l'IPA complète attachée
+#   Actions → IPA — TAMBOUR BATTERIE COMPLÈTE · FULL BUNDLE → Run workflow → build à la demande
+#
+# Version complète : la compilation fige le rôle unique FULL BUNDLE (tout TAMBOUR BATTERIE : tous
+# les sons, tous les écrans, toutes les fonctions). Workflow distinct des deux workflows du bundle
+# RYTHME et SYNTHÉ.
+# L'IPA est signée ad hoc avec l'entitlement multicast (Ableton Link / LinkKit) : la resigner
+# (Sideloadly, AltStore, TrollStore) avec un profil de provisionnement qui inclut multicast.
+name: IPA — TAMBOUR BATTERIE COMPLÈTE · FULL BUNDLE
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version de l'app (1.0, 1.2.0…). Vide = déduite du tag, sinon 1.0."
+        required: false
+        default: "1.0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ipa-complet-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifier:
+    name: Vérifier les sources — FULL BUNDLE
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer les dépendances
+        run: npm ci --no-audit --no-fund
+      - name: Tous les contrôles (assemblage, application, MIDI natif, tests, style)
+        run: node outils/verifier-tout.js
+
+  ipa:
+    name: Compiler l'IPA — TAMBOUR BATTERIE (FULL BUNDLE)
+    needs: verifier
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Version
+        id: version
+        env:
+          VERSION_INPUT: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          VERSION="${VERSION_INPUT:-1.0}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then VERSION="${GITHUB_REF_NAME#v}"; fi
+          # CFBundleShortVersionString : uniquement des nombres séparés par des points
+          VERSION="$(printf '%s' "$VERSION" | grep -Eo '^[0-9]+(\.[0-9]+){0,2}' || true)"
+          [ -n "$VERSION" ] || VERSION="1.0"
+          echo "valeur=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Version $VERSION"
+
+      - name: Numéro de build — au-dessus de l'ancienne app complète
+        id: build
+        run: |
+          # L'ancienne app complète (dépôt ESSAI) était montée jusqu'au build 92. Le compteur de ce
+          # nouveau workflow repart à 1 : +1000 le place au-dessus pour qu'iOS / Sideloadly la voie
+          # comme une mise à jour de TAMBOUR BATTERIE (même CFBundleIdentifier), pas comme un downgrade.
+          echo "numero=$(( ${GITHUB_RUN_NUMBER} + 1000 ))" >> "$GITHUB_OUTPUT"
+
+      - name: Compiler
+        env:
+          TAMBOUR_ROLE: fullbundle
+          BUILD_NUMBER: ${{ steps.build.outputs.numero }}
+          MARKETING_VERSION: ${{ steps.version.outputs.valeur }}
+        run: bash scripts/build-ipa.sh
+
+      - name: Contrôler l'IPA
+        run: |
+          set -euo pipefail
+          IPA=out/TAMBOUR-BATTERIE.ipa
+          test -f "$IPA"
+          unzip -l "$IPA" | head -20
+          unzip -p "$IPA" Payload/App.app/Info.plist > /dev/null
+          test -f out/SHA256SUMS
+          test -f out/SHA256SUMS-fullbundle
+          test -f out/version.txt
+          test -f out/version-fullbundle.txt
+          grep -q '^role=fullbundle$' out/version-fullbundle.txt
+          du -h "$IPA"
+
+      - name: Résumé
+        run: |
+          COURT="$(printf '%s' "$GITHUB_SHA" | cut -c1-7)"
+          {
+            echo "### TAMBOUR BATTERIE COMPLÈTE · FULL BUNDLE ${{ steps.version.outputs.valeur }}"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Version | ${{ steps.version.outputs.valeur }} |"
+            echo "| Build | ${{ steps.build.outputs.numero }} |"
+            echo "| Commit | \`$COURT\` |"
+            echo "| Rôle | \`FULL BUNDLE\` |"
+            echo "| Identifiant | \`com.symphonikla.tambourbatterie\` |"
+            echo ""
+            echo "IPA **signée ad hoc** avec l'entitlement multicast. Pour LinkKit, l'installer **sans le retirer** : TrollStore (IPA ad hoc) ou signature avec un compte développeur Apple payant et un profil qui inclut \`com.apple.developer.networking.multicast\`. **Sideloadly avec un Apple ID gratuit retire cet entitlement : LinkKit ne voit alors aucun appareil.**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Garder l'IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: TAMBOUR-BATTERIE-${{ steps.version.outputs.valeur }}-${{ github.run_number }}
+          path: |
+            out/TAMBOUR-BATTERIE.ipa
+            out/SHA256SUMS
+            out/version.txt
+            out/SHA256SUMS-fullbundle
+            out/version-fullbundle.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Release (tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "out/TAMBOUR-BATTERIE.ipa" out/SHA256SUMS out/version.txt \
+              out/SHA256SUMS-fullbundle out/version-fullbundle.txt --clobber
+          else
+            gh release create "$TAG" "out/TAMBOUR-BATTERIE.ipa" out/SHA256SUMS out/version.txt \
+              out/SHA256SUMS-fullbundle out/version-fullbundle.txt \
+              --title "TAMBOUR $TAG" \
+              --notes "IPA **signée ad hoc** avec l'entitlement multicast. Pour LinkKit, l'installer **sans le retirer** : TrollStore (IPA ad hoc) ou signature avec un compte développeur Apple payant et un profil qui inclut \`com.apple.developer.networking.multicast\`. Sideloadly avec un Apple ID gratuit retire cet entitlement : LinkKit ne voit alors aucun appareil."
+          fi

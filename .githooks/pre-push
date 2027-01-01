@@ -1,0 +1,6 @@
+#!/bin/sh
+# TAMBOUR BATTERIE — refuse le push si un contrôle échoue (mêmes contrôles que la CI).
+# Activer une fois par clone : git config core.hooksPath .githooks
+set -e
+cd "$(dirname "$0")/.."
+node outils/verifier-tout.js

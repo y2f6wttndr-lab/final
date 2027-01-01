@@ -1,0 +1,310 @@
+{
+  "api": {
+    "name": "CapacitorMIDIDevicePlugin",
+    "slug": "capacitormidideviceplugin",
+    "docs": "",
+    "tags": [],
+    "methods": [
+      {
+        "name": "listMIDIDevices",
+        "signature": "() => Promise<{ value: string[]; }>",
+        "parameters": [],
+        "returns": "Promise<{ value: string[]; }>",
+        "tags": [],
+        "docs": "List available MIDI input devices.",
+        "complexTypes": [],
+        "slug": "listmididevices"
+      },
+      {
+        "name": "openDevice",
+        "signature": "(options: DeviceOptions) => Promise<void>",
+        "parameters": [
+          {
+            "name": "options",
+            "docs": "",
+            "type": "DeviceOptions"
+          }
+        ],
+        "returns": "Promise<void>",
+        "tags": [],
+        "docs": "Open a MIDI input device to receive `MIDI_MSG_EVENT` events.",
+        "complexTypes": [
+          "DeviceOptions"
+        ],
+        "slug": "opendevice"
+      },
+      {
+        "name": "sendMIDIMessage",
+        "signature": "(options: SendMIDIMessageOptions) => Promise<void>",
+        "parameters": [
+          {
+            "name": "options",
+            "docs": "",
+            "type": "SendMIDIMessageOptions"
+          }
+        ],
+        "returns": "Promise<void>",
+        "tags": [],
+        "docs": "Send a raw MIDI message to an output device.",
+        "complexTypes": [
+          "SendMIDIMessageOptions"
+        ],
+        "slug": "sendmidimessage"
+      },
+      {
+        "name": "initConnectionListener",
+        "signature": "() => Promise<void>",
+        "parameters": [],
+        "returns": "Promise<void>",
+        "tags": [],
+        "docs": "Start listening for device connection/disconnection updates.",
+        "complexTypes": [],
+        "slug": "initconnectionlistener"
+      },
+      {
+        "name": "addListener",
+        "signature": "(eventName: 'MIDI_MSG_EVENT', listenerFunc: (message: MidiMessage) => void) => Promise<PluginListenerHandle>",
+        "parameters": [
+          {
+            "name": "eventName",
+            "docs": "",
+            "type": "'MIDI_MSG_EVENT'"
+          },
+          {
+            "name": "listenerFunc",
+            "docs": "",
+            "type": "(message: MidiMessage) => void"
+          }
+        ],
+        "returns": "Promise<PluginListenerHandle>",
+        "tags": [],
+        "docs": "",
+        "complexTypes": [
+          "PluginListenerHandle",
+          "MidiMessage"
+        ],
+        "slug": "addlistenermidi_msg_event-"
+      },
+      {
+        "name": "addListener",
+        "signature": "(eventName: 'MIDI_CON_EVENT', listenerFunc: (devices: { value: string[]; }) => void) => Promise<PluginListenerHandle>",
+        "parameters": [
+          {
+            "name": "eventName",
+            "docs": "",
+            "type": "'MIDI_CON_EVENT'"
+          },
+          {
+            "name": "listenerFunc",
+            "docs": "",
+            "type": "(devices: { value: string[]; }) => void"
+          }
+        ],
+        "returns": "Promise<PluginListenerHandle>",
+        "tags": [],
+        "docs": "",
+        "complexTypes": [
+          "PluginListenerHandle"
+        ],
+        "slug": "addlistenermidi_con_event-"
+      }
+    ],
+    "properties": []
+  },
+  "interfaces": [
+    {
+      "name": "DeviceOptions",
+      "slug": "deviceoptions",
+      "docs": "Options used to select and open a MIDI input device for listening.",
+      "tags": [],
+      "methods": [],
+      "properties": [
+        {
+          "name": "deviceNumber",
+          "tags": [],
+          "docs": "",
+          "complexTypes": [],
+          "type": "number"
+        }
+      ]
+    },
+    {
+      "name": "SendMIDIMessageOptions",
+      "slug": "sendmidimessageoptions",
+      "docs": "Options used to send raw MIDI data to a MIDI output device.",
+      "tags": [],
+      "methods": [],
+      "properties": [
+        {
+          "name": "data",
+          "tags": [],
+          "docs": "Raw MIDI bytes to send (0-255).",
+          "complexTypes": [],
+          "type": "number[]"
+        },
+        {
+          "name": "deviceNumber",
+          "tags": [],
+          "docs": "Optional target output device index.\nIf omitted, the currently active/opened device is used.",
+          "complexTypes": [],
+          "type": "number | undefined"
+        }
+      ]
+    },
+    {
+      "name": "PluginListenerHandle",
+      "slug": "pluginlistenerhandle",
+      "docs": "",
+      "tags": [],
+      "methods": [],
+      "properties": [
+        {
+          "name": "remove",
+          "tags": [],
+          "docs": "",
+          "complexTypes": [],
+          "type": "() => Promise<void>"
+        }
+      ]
+    },
+    {
+      "name": "MidiMessage",
+      "slug": "midimessage",
+      "docs": "Parsed MIDI message emitted by the plugin.\n\nThe raw MIDI bytes are always available in `data` and semantic fields are\npopulated according to the MIDI message type.",
+      "tags": [],
+      "methods": [],
+      "properties": [
+        {
+          "name": "type",
+          "tags": [],
+          "docs": "Human-friendly message type like `NoteOn`, `ControlChange`, `PitchBend`, etc.",
+          "complexTypes": [
+            "MidiMessageType"
+          ],
+          "type": "MidiMessageType"
+        },
+        {
+          "name": "data",
+          "tags": [],
+          "docs": "Raw MIDI bytes (0-255).",
+          "complexTypes": [],
+          "type": "number[]"
+        },
+        {
+          "name": "channel",
+          "tags": [],
+          "docs": "MIDI channel in range 1..16.",
+          "complexTypes": [],
+          "type": "number | undefined"
+        },
+        {
+          "name": "note",
+          "tags": [],
+          "docs": "Note number (0-127) for note-based messages.",
+          "complexTypes": [],
+          "type": "number | undefined"
+        },
+        {
+          "name": "velocity",
+          "tags": [],
+          "docs": "Note velocity (0-127) for note on/off messages.",
+          "complexTypes": [],
+          "type": "number | undefined"
+        },
+        {
+          "name": "controller",
+          "tags": [],
+          "docs": "Controller number (0-127) for Control Change messages.",
+          "complexTypes": [],
+          "type": "number | undefined"
+        },
+        {
+          "name": "value",
+          "tags": [],
+          "docs": "Controller value (0-127) for Control Change messages.",
+          "complexTypes": [],
+          "type": "number | undefined"
+        },
+        {
+          "name": "program",
+          "tags": [],
+          "docs": "Program number (0-127) for Program Change messages.",
+          "complexTypes": [],
+          "type": "number | undefined"
+        },
+        {
+          "name": "pressure",
+          "tags": [],
+          "docs": "Pressure value (0-127) for aftertouch messages.",
+          "complexTypes": [],
+          "type": "number | undefined"
+        },
+        {
+          "name": "pitchBend",
+          "tags": [],
+          "docs": "Pitch bend value normalized to -8192..8191.",
+          "complexTypes": [],
+          "type": "number | undefined"
+        }
+      ]
+    }
+  ],
+  "enums": [
+    {
+      "name": "MidiMessageType",
+      "slug": "midimessagetype",
+      "members": [
+        {
+          "name": "SystemMessage",
+          "value": "'SystemMessage'",
+          "tags": [],
+          "docs": ""
+        },
+        {
+          "name": "NoteOff",
+          "value": "'NoteOff'",
+          "tags": [],
+          "docs": ""
+        },
+        {
+          "name": "NoteOn",
+          "value": "'NoteOn'",
+          "tags": [],
+          "docs": ""
+        },
+        {
+          "name": "PolyAftertouch",
+          "value": "'PolyAftertouch'",
+          "tags": [],
+          "docs": ""
+        },
+        {
+          "name": "ControlChange",
+          "value": "'ControlChange'",
+          "tags": [],
+          "docs": ""
+        },
+        {
+          "name": "ProgramChange",
+          "value": "'ProgramChange'",
+          "tags": [],
+          "docs": ""
+        },
+        {
+          "name": "ChannelAftertouch",
+          "value": "'ChannelAftertouch'",
+          "tags": [],
+          "docs": ""
+        },
+        {
+          "name": "PitchBend",
+          "value": "'PitchBend'",
+          "tags": [],
+          "docs": ""
+        }
+      ]
+    }
+  ],
+  "typeAliases": [],
+  "pluginConfigs": []
+}
