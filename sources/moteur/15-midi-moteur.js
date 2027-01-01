@@ -2,15 +2,29 @@
  * Morceau du moteur : assemblé avec les autres dans www/moteur/moteur.js par « node outils/assembler.js » (voir sources/moteur/LISEZMOI.md).
  */
 /* ============================ MIDI ============================ */
-const midi={acc:null,status:'MIDI inactif',inputs:[],log:null,learn:null,
+const midi={acc:null,status:'MIDI inactif',inputs:[],log:null,learn:null,reprise:0,repriseN:0,repriseT:0,
  async enable(){if(!navigator.requestMIDIAccess){midi.status='Web MIDI indisponible ici (Chrome, Edge, Opera : oui · Safari, iPad, iPhone : non)';return false;}
   try{midi.acc=await navigator.requestMIDIAccess({sysex:false});}catch(e){midi.status='Accès MIDI refusé ('+(e&&e.name||e)+')';return false;}
   midi.acc.onstatechange=midi.bind;midi.bind();midi.status='MIDI actif';return true;},
  bind(){if(!midi.acc)return;midi.inputs=[];midi.acc.inputs.forEach(inp=>{inp.onmidimessage=e=>midi.on(e.data,inp.name);midi.inputs.push(inp.name);});if(midi.log)midi.log('Entrées : '+(midi.inputs.join(', ')||'aucune'));},
  // routage : canal 10 = batterie GM ; mode 0 (Omni) → piste cible ; mode 1 → canal n = piste n
  route(ch,note){const M=S.midi;if(ch==M.drumCh&&NOTEMAP[note]!=null)return{i:NOTEMAP[note],gm:1};if(M.mode==1&&ch>=1&&ch<=NV)return{i:ch-1};return{i:M.target};},
+ // [REPRISE AUDIO] une seule demande de reprise à la fois : en rafale (horloge MIDI,
+ // aftertouch), les promesses non attendues s'accumulaient sans rien gagner. Le
+ // drapeau se remet à zéro au succès, à l'échec, au retour à l'état « running » et
+ // après 800 ms si resume() reste en attente faute de geste (règle iOS).
+ demanderReprise(){
+  if(!ctx)return;
+  if(ctx.state==='running'){midi.arreterReprise();return;}
+  if(midi.reprise)return;
+  const jeton=++midi.repriseN;midi.reprise=jeton;
+  const fin=()=>{if(midi.reprise===jeton)midi.arreterReprise();};
+  midi.repriseT=setTimeout(fin,800);
+  try{const r=ctx.resume();if(r&&r.then)r.then(fin,fin);else fin();}catch(e){fin();}
+ },
+ arreterReprise(){midi.reprise=0;if(midi.repriseT){clearTimeout(midi.repriseT);midi.repriseT=0;}},
  on(d,src){const st=d[0]&0xF0,ch=(d[0]&15)+1;if(midi.log)midi.log(`${src} · ch${ch} · ${[...d].map(x=>x.toString(16).padStart(2,'0')).join(' ')}`);
-  if(!ctx)return;if(ctx.state!='running')ctx.resume();
+  if(!ctx)return;if(ctx.state!='running')midi.demanderReprise();else if(midi.reprise)midi.arreterReprise();
   if(st==0x90&&d[2]>0){const r=midi.route(ch,d[1]),vel=Math.pow(d[2]/127,S.midi.vcurve);
    if(r.gm){if(KIND[r.i]=='drum')drumHit(r.i,ctx.currentTime,vel,null,0);else noteOn(r.i,S.kit.v[r.i].root,vel);}else noteOn(r.i,d[1],vel);return;}
   if(st==0x80||(st==0x90&&d[2]==0)){const r=midi.route(ch,d[1]);if(!r.gm)noteOff(r.i,d[1]);else if(KIND[r.i]!='drum')noteOff(r.i,S.kit.v[r.i].root);return;}

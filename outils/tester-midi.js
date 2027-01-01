@@ -111,6 +111,52 @@ for (const attendu of ['.midi-appareils', '.midi-appareil.actif', '.midi-led', '
   assert.ok(cssMidi.includes(attendu), 'style des appareils MIDI : ' + attendu + ' manquant');
 }
 
+/* [REPRISE AUDIO] le moteur MIDI ne demande qu'une reprise à la fois, et le drapeau
+   n'est jamais bloqué : succès, échec, délai de sécurité (resume() en attente sans geste),
+   ou retour de ctx à l'état « running ». */
+{
+  const sourceMoteur = lire('sources/moteur/15-midi-moteur.js');
+  let resumes = 0, dernier = null, timers = new Map(), prochain = 0;
+  const sandbox = vm.createContext({
+    console,
+    setTimeout: (fn, ms) => { const id = ++prochain; timers.set(id, { fn, ms }); return id; },
+    clearTimeout: (id) => { timers.delete(id); },
+    ctx: { state: 'suspended', currentTime: 0,
+      resume() { resumes++; return { then(ok, err) { dernier = { ok, err }; return this; } }; } },
+    S: { midi: { drumCh: 10, mode: 0, target: 0, vcurve: 1, pbr: 2 }, kit: { v: [{ type: 'drum' }] } }
+  });
+  vm.runInContext(`${sourceMoteur}\n;globalThis.__MIDI_MOTEUR=midi;`, sandbox, { filename: '15-midi-moteur.js' });
+  const M = sandbox.__MIDI_MOTEUR;
+  for (let i = 0; i < 20; i++) M.on([0xF8], 'essai');
+  assert.strictEqual(resumes, 1, 'une rafale de messages ne demande la reprise qu’une fois');
+  assert.strictEqual(timers.size, 1, 'un minuteur de sécurité accompagne la demande');
+  dernier.ok();
+  assert.strictEqual(M.reprise, 0, 'le drapeau se remet à zéro au succès');
+  assert.strictEqual(timers.size, 0, 'le minuteur est annulé au succès');
+  M.on([0xF8], 'essai');
+  assert.strictEqual(resumes, 2, 'après le succès, une nouvelle demande est possible');
+  dernier.err();
+  assert.strictEqual(M.reprise, 0, 'le drapeau se remet à zéro à l’échec');
+  M.on([0xF8], 'essai');
+  assert.strictEqual(resumes, 3, 'après l’échec, une nouvelle demande est possible');
+  // resume() reste en attente (aucun geste) : le minuteur de sécurité libère le drapeau.
+  const ancienOk = dernier.ok;
+  [...timers.values()][0].fn();
+  assert.strictEqual(M.reprise, 0, 'le minuteur de sécurité libère le drapeau');
+  M.on([0xF8], 'essai');
+  assert.strictEqual(resumes, 4, 'après le délai de sécurité, une nouvelle demande est possible');
+  ancienOk();
+  assert.ok(M.reprise, 'la fin de l’ancienne promesse ne libère pas la demande suivante');
+  // Retour de ctx à « running » : le drapeau et le minuteur sont libérés sans attendre.
+  sandbox.ctx.state = 'running';
+  M.on([0xF8], 'essai');
+  assert.strictEqual(M.reprise, 0, 'le retour à running libère le drapeau');
+  assert.strictEqual(timers.size, 0, 'le minuteur est annulé au retour à running');
+  const avant = resumes;
+  M.on([0xF8], 'essai');
+  assert.strictEqual(resumes, avant, 'aucune nouvelle reprise quand le contexte tourne');
+}
+
 /* [ACTIVITÉ MIDI] chaque appareil compte les messages reçus ET envoyés, y compris une horloge F8
    ou une trame de télécommande qui ne passent pas par le routage des notes. */
 (async () => {
