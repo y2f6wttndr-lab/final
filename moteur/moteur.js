@@ -761,11 +761,12 @@ function extVide(){EXT.wait=0;EXT.per=[];EXT.horsPer=0;EXT.err=[];EXT.lastAt=0;E
 // lissage 0,002 par impulsion mettait ~40 s à rejoindre la nouvelle valeur (constat iPad 6 du 2027-01-01).
 // On détecte donc le saut : au-delà du seuil, quand currentTime avance trop, ré-acquisition immédiate ; quand
 // il retarde (minimal périmé), on attend 3 mesures consécutives pour ne pas réagir à un simple retard d'un bloc.
-// Le seuil vaut au moins 20 ms et 3 × baseLatency : un bloc audio reste ainsi dans la tolérance normale.
-const OFFSET_SEUIL=20, OFFSET_CONFIRM=3;   // millisecondes (off = performance.now() − currentTime × 1000)
+// Le seuil vaut au moins 30 ms et 3 × baseLatency : l'amplitude de la dent de scie de currentTime (≈ 20 ms
+// sur l'iPad 6) reste dans la tolérance normale, sans déclencher de fausses ré-acquisitions.
+const OFFSET_SEUIL=30, OFFSET_CONFIRM=3;   // millisecondes (off = performance.now() − currentTime × 1000)
 function seuilSautOffset(){const b=ctx&&Number.isFinite(ctx.baseLatency)?ctx.baseLatency:0;return Math.max(OFFSET_SEUIL,3*b*1000);}
 // etat : {brut, i, off, acquis, hors, sauts} + {temps} quand la fenêtre expire par âge.
-// acq = mesures avant la première acquisition ; lissage = 0 (position audible) ou 0,002 (EXT).
+// acq = mesures avant la première acquisition ; lissage = 0 (position audible) ou 0,05 (EXT).
 // Retourne l'offset courant (0 tant que l'acquisition n'est pas faite).
 // [FENÊTRE TEMPORELLE] Avec `temps` et `ageMax`, les échantillons plus vieux que ageMax sont
 // ignorés : à ~2 appels/s (sonde DÉVELOPPEUR) une fenêtre de 32 appels gardait un minimum
@@ -858,10 +859,10 @@ function extPulse(t){
   if(hasT){const raw=perf-now*1000;
    EXT.rawOff=raw;
    const st={brut:EXT.offB,i:EXT.offI,off:EXT.off,acquis:!!EXT.offAcquis,hors:EXT.offHors||0,sauts:EXT.offSauts||0};
-   majOffsetPerfCtx(st,raw,16,.002,seuilSautOffset());
+   majOffsetPerfCtx(st,raw,16,.05,seuilSautOffset());
    EXT.offB=st.brut;EXT.offI=st.i;EXT.off=st.off;EXT.offAcquis=st.acquis?1:0;EXT.offHors=st.hors;EXT.offSauts=st.sauts;
-   // la correspondance dérive très lentement : on la suit à pas minuscules (jamais de saut qui fausserait les intervalles) ;
-   // un saut franc est repris par majOffsetPerfCtx (ré-acquisition rapide au lieu de 40 s de lissage)
+   // la dérive réelle (≈ 4 ms/s sur l'iPad 6) est suivie à 0,05 par impulsion ; un saut franc est repris
+   // par majOffsetPerfCtx (ré-acquisition rapide au lieu de 40 s de lissage)
    const off=EXT.off;
    // avant que la correspondance soit connue : formule simple (l'heure d'arrivée audio sert de repli)
    when=EXT.offAcquis?clamp((t-off)/1000,now-.25,now+.05):clamp(now-(perf-t)/1000,now-.25,now+.05);

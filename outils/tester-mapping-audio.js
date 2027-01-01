@@ -121,4 +121,43 @@ assert.ok('next' in d.master && 'tick' in d.master, 'extDiag.master : next, tick
   console.log(`  extPulse : saut de currentTime −40 ms, ré-acquisition en ${acquisApres + 1} impulsions, off ${E.off.toFixed(2)} ms`);
 }
 
+// --- Dérive lente + dent de scie de currentTime (iPad 6) : le suivi EXT ne doit ni
+//     déclencher de fausses ré-acquisitions ni décrocher du minimum de l'horloge.
+{
+  const t = { perf: 100000, c: 0 };
+  const sb = vm.createContext({
+    console,
+    performance: { now: () => t.perf },
+    setTimeout: () => 0, clearTimeout: () => {},
+    master: { next: 0, tick: 0 },
+    base16: () => 0.125,
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    STORE: { lireTexte: () => null },
+    ctx: { currentTime: 0, baseLatency: 0.00267, sampleRate: 48000 },
+    playing: 1,
+    S: { bpm: 120, pat: { t: [] }, kit: { v: [] }, quant: 0 },
+    applyParamsSoon: () => {}, postClk: () => {}, djShiftTransport: () => {}
+  });
+  vm.runInContext(`${source}\n;globalThis.__EXT3=EXT;globalThis.__EXT3PULSE=extPulse;`,
+    sb, { filename: '11-transport.js' });
+  const E = sb.__EXT3;
+  E.on = 1; E.wait = 0; E.cont = 0; E.n = 0; E.anc = 0;
+  const PAS = 1000 / 48, P = 20, OFFSET = 3000, derive = 0.0044;
+  let ecartMax = 0;
+  for (let k = 0; k < 48 * 60; k++) {
+    t.perf += PAS;
+    const c = Math.floor((t.perf * (1 - derive)) / P) * P - OFFSET;
+    t.c = c / 1000;
+    sb.ctx.currentTime = t.c;
+    sb.__EXT3PULSE(t.perf);
+    if (k > 200 && E.offAcquis) {
+      const raw = t.perf - t.c * 1000;
+      ecartMax = Math.max(ecartMax, raw - E.off);
+    }
+  }
+  assert.strictEqual(E.offSauts, 0, 'dérive + dent de scie : aucune fausse ré-acquisition EXT');
+  assert.ok(ecartMax <= 25, `écart raw-off max ${ecartMax.toFixed(1)} ms (max 25)`);
+  console.log(`  extPulse : dérive 4,4 ms/s + dent de scie 20 ms, 60 s : 0 saut, écart max ${ecartMax.toFixed(1)} ms`);
+}
+
 console.log('✓ mapping audio : extDiag (EXT/SORTIE/master) et resetAudioMapping (recalage perf ↔ currentTime)');
