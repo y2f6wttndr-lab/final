@@ -546,7 +546,12 @@ const DEV = (() => {
           + ' · erreur de phase ' + (err == null ? '—' : err.toFixed(2) + ' ms')
           + ' · décalage ' + (e.decalageMs == null ? '—' : e.decalageMs + ' ms')
           + '\nSORTIE.off ' + (so.off == null ? '—' : so.off + ' ms') + ' · mode ' + (so.mode || '—')
-          + ' · fenêtre ' + (so.brut == null ? '—' : so.brut) + ' · écarts ' + (e.offB == null ? '—' : e.offB);
+          + ' · fenêtre ' + (so.brut == null ? '—' : so.brut) + ' · écarts ' + (e.offB == null ? '—' : e.offB)
+          + '\nSAUTS perf↔currentTime · EXT ' + (e.offSauts == null ? '—' : e.offSauts)
+          + ' · SORTIE ' + (so.sauts == null ? '—' : so.sauts)
+          + ' · candidats EXT ' + (e.offHors == null ? '—' : e.offHors)
+          + ' · SORTIE ' + (so.hors == null ? '—' : so.hors)
+          + ' · acquis EXT ' + (e.offAcquis == null ? '—' : (e.offAcquis ? 'OUI' : 'NON'));
       }
       if (mapDiag.textContent !== t) mapDiag.textContent = t;
     });

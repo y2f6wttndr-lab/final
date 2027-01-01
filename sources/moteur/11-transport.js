@@ -57,10 +57,57 @@ function setBpm(b){if(BPM_VERROU)return;S.bpm=clamp(b,20,420);applyParamsSoon();
 // Les impulsions arrivent HORODATÉES par le pilote (e.timeStamp, même base que performance.now()) : le tempo se mesure sur cet
 // horodatage (sans la gigue des minuteurs), la phase se ramène sur l'horloge audio. À chaque double croche (6 impulsions) on mesure
 // l'écart de phase et on le rattrape par de petites corrections bornées (jamais de saut) ; au-delà d'un quart de temps on ré-ancre.
-const EXT={on:0,wait:0,cont:0,n:0,p0:0,lastAt:0,per:[],horsPer:0,pos:0,posSet:0,err:[],bpmSet:0,bpmE:0,bpmB:0,offB:[],offI:0,off:0,tsMode:-1,anc:0,trans:0,transN:0,decalageMs:0,decalageCible:0,rampeT:0};
+const EXT={on:0,wait:0,cont:0,n:0,p0:0,lastAt:0,per:[],horsPer:0,pos:0,posSet:0,err:[],bpmSet:0,bpmE:0,bpmB:0,offB:[],offI:0,off:0,rawOff:0,offAcquis:0,offHors:0,offSauts:0,tsMode:-1,anc:0,trans:0,transN:0,decalageMs:0,decalageCible:0,rampeT:0};
 try{ if(typeof STORE!=='undefined'&&STORE.lireTexte){const v=+STORE.lireTexte('tambour5.midiOffset');if(Number.isFinite(v)){EXT.decalageMs=Math.max(-200,Math.min(200,Math.round(v)));EXT.decalageCible=EXT.decalageMs;}} }catch(e){/* rien */}
 const extMed=(a)=>{const s=a.slice().sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2;};
-function extVide(){EXT.wait=0;EXT.per=[];EXT.horsPer=0;EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.bpmB=0;EXT.offB=[];EXT.offI=0;EXT.off=0;EXT.tsMode=-1;EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.rampeT=0;}
+function extVide(){EXT.wait=0;EXT.per=[];EXT.horsPer=0;EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.bpmB=0;EXT.offB=[];EXT.offI=0;EXT.off=0;EXT.rawOff=0;EXT.offAcquis=0;EXT.offHors=0;EXT.offSauts=0;EXT.tsMode=-1;EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.rampeT=0;}
+// [SYNCHRO · CORRESPONDANCE PERF ↔ CURRENTTIME] perf − currentTime×1000 forme une dent de scie (le minimum
+// tombe juste après la mise à jour d'un bloc audio). Un saut de currentTime (interruption, reprise, changement
+// de route, contexte recréé) décale ce minimum : la fenêtre de 32 mesures restait polluée, et dans extPulse le
+// lissage 0,002 par impulsion mettait ~40 s à rejoindre la nouvelle valeur (constat iPad 6 du 2027-01-01).
+// On détecte donc le saut : au-delà du seuil, quand currentTime avance trop, ré-acquisition immédiate ; quand
+// il retarde (minimal périmé), on attend 3 mesures consécutives pour ne pas réagir à un simple retard d'un bloc.
+// Le seuil vaut au moins 30 ms et 3 × baseLatency : l'amplitude de la dent de scie de currentTime (≈ 20 ms
+// sur l'iPad 6) reste dans la tolérance normale, sans déclencher de fausses ré-acquisitions.
+const OFFSET_SEUIL=30, OFFSET_CONFIRM=3;   // millisecondes (off = performance.now() − currentTime × 1000)
+function seuilSautOffset(){const b=ctx&&Number.isFinite(ctx.baseLatency)?ctx.baseLatency:0;return Math.max(OFFSET_SEUIL,3*b*1000);}
+// etat : {brut, i, off, acquis, hors, sauts} + {temps} quand la fenêtre expire par âge.
+// acq = mesures avant la première acquisition ; lissage = 0 (position audible) ou 0,05 (EXT).
+// Retourne l'offset courant (0 tant que l'acquisition n'est pas faite).
+// [FENÊTRE TEMPORELLE] Avec `temps` et `ageMax`, les échantillons plus vieux que ageMax sont
+// ignorés : à ~2 appels/s (sonde DÉVELOPPEUR) une fenêtre de 32 appels gardait un minimum
+// vieux de ~16 s, d'où les pics de beatAudible−beat de l'iPad 6 quand l'horloge audio dérive
+// lentement (~3 ms/s). À 60 Hz (LINK) le plafond de 32 échantillons reste le facteur limitant.
+function majOffsetPerfCtx(etat,raw,acq,lissage,seuil,maintenant,ageMax){
+ const TOL=seuil>0?seuil:OFFSET_SEUIL;
+ let saut=!!etat.acquis&&raw<etat.off-TOL;
+ if(etat.acquis&&!saut){
+  if(raw>etat.off+TOL){
+   etat.hors=(etat.hors||0)+1;
+   if(etat.hors<OFFSET_CONFIRM)return etat.off;   // candidat : on ne pollue pas la fenêtre
+   saut=true;
+  }else etat.hors=0;
+ }
+ if(saut){
+  etat.brut=[raw];if(etat.temps)etat.temps=[maintenant||0];etat.i=0;etat.hors=0;etat.sauts=(etat.sauts||0)+1;
+  // EXT ré-acquiert sur 16 impulsions ; la position audible suit tout de suite.
+  etat.acquis=acq<=1;etat.off=acq>1?0:raw;
+  return etat.off;
+ }
+ const B=etat.brut,T=etat.temps;
+ if(B.length<32){B.push(raw);if(T)T.push(maintenant||0);}
+ else{B[etat.i]=raw;if(T)T[etat.i]=maintenant||0;etat.i=(etat.i+1)%32;}
+ const limite=(T&&ageMax>0)?(maintenant||0)-ageMax:-Infinity;
+ let m=Infinity,frais=0;
+ for(let k=0;k<B.length;k++){
+  if(T&&ageMax>0&&T[k]<limite)continue;
+  frais++;if(B[k]<m)m=B[k];
+ }
+ if(frais===0)m=raw;
+ if(!etat.acquis){if(frais>=acq){etat.off=m;etat.acquis=true;}return etat.off;}
+ if(lissage>0)etat.off=etat.off+(m-etat.off)*lissage;else etat.off=m;
+ return etat.off;
+}
 // [SYNCHRO · TEMPO DU MAÎTRE] 0 = tempo libre. Quand il est posé (LINK ESCLAVE ou SYNCHRO MIDI),
 // le tempo appartient au maître : un song/pattern chargé avec un autre BPM ne l'emporte jamais,
 // pas même un instant, et un réglage local ne peut pas faire sauter la grille.
@@ -115,18 +162,19 @@ function extPulse(t){
  // deux horloges (acquise sur les 16 premières impulsions, puis suivie à pas minuscules). Sans cela la conversion ajouterait
  // une gigue de plusieurs ms à chaque impulsion.
  const now=ctx.currentTime,perf=performance.now();let when,hasT=t!=null;
- if(hasT){const raw=perf-now*1000,B=EXT.offB;
-  if(B.length<32)B.push(raw);else{B[EXT.offI]=raw;EXT.offI=(EXT.offI+1)%32;}
-  let off=EXT.off;
-  if(!off&&B.length>=16){off=Infinity;for(let i=0;i<B.length;i++){const v=B[i];if(v<off)off=v;}EXT.off=off;}
-  else if(off){let m=Infinity;for(let i=0;i<B.length;i++){const v=B[i];if(v<m)m=v;}
-   // la correspondance dérive très lentement : on la suit à pas minuscules (jamais de saut qui fausserait les intervalles)
-   EXT.off=off+(m-off)*.002;off=EXT.off;}
-  // avant que la correspondance soit connue : formule simple (l'heure d'arrivée audio sert de repli)
-  when=off?clamp((t-off)/1000,now-.25,now+.05):clamp(now-(perf-t)/1000,now-.25,now+.05);
+  if(hasT){const raw=perf-now*1000;
+   EXT.rawOff=raw;
+   const st={brut:EXT.offB,i:EXT.offI,off:EXT.off,acquis:!!EXT.offAcquis,hors:EXT.offHors||0,sauts:EXT.offSauts||0};
+   majOffsetPerfCtx(st,raw,16,.05,seuilSautOffset());
+   EXT.offB=st.brut;EXT.offI=st.i;EXT.off=st.off;EXT.offAcquis=st.acquis?1:0;EXT.offHors=st.hors;EXT.offSauts=st.sauts;
+   // la dérive réelle (≈ 4 ms/s sur l'iPad 6) est suivie à 0,05 par impulsion ; un saut franc est repris
+   // par majOffsetPerfCtx (ré-acquisition rapide au lieu de 40 s de lissage)
+   const off=EXT.off;
+   // avant que la correspondance soit connue : formule simple (l'heure d'arrivée audio sert de repli)
+   when=EXT.offAcquis?clamp((t-off)/1000,now-.25,now+.05):clamp(now-(perf-t)/1000,now-.25,now+.05);
  }else when=now;
  // la conversion n'est fiable qu'une fois la correspondance acquise : l'historique de tempo et la phase attendent ce moment
- const pret=!hasT||!!EXT.off;
+ const pret=!hasT||!!EXT.offAcquis;
  // instant de référence du tempo : horodatage du pilote (monotone) quand il existe, sinon heure d'arrivée audio
  const at=hasT?t/1000:when;
   if(EXT.tsMode!==hasT){EXT.tsMode=hasT;EXT.per=[];EXT.horsPer=0;EXT.err=[];EXT.lastAt=0;EXT.bpmSet=0;EXT.bpmE=0;EXT.anc=0;EXT.trans=0;EXT.transN=0;EXT.bpmB=0;}
@@ -184,7 +232,7 @@ function extPulse(t){
 // demi-bloc). Deux iPad aux tampons ou aux sorties différents jouent donc décalés même
 // si leurs beat() sont égaux. beatAudible(tPerf) donne la position que l'on ENTEND
 // réellement à tPerf ; beat() reste inchangé pour ses autres usages.
-const SORTIE_AUDIBLE = { ctx: null, brut: [], i: 0, off: 0, mode: '', latence: null, trace: '' };
+const SORTIE_AUDIBLE = { ctx: null, brut: [], temps: [], i: 0, off: 0, raw: 0, acquis: false, hors: 0, sauts: 0, mode: '', latence: null, trace: '' };
 
 // [PROFIL AUDIO] Variante par génération d'iOS, renseignée par ui-base (UI.audioProfil).
 // ios17 : ctx.outputLatency non fiable/absent et getOutputTimestamp ignoré (repli natif + filtre).
@@ -229,14 +277,11 @@ function positionAudible(tPerf) {
   // Nouveau contexte ou sortie de pause : l'horloge audio a pu sauter, on refait le
   // minimum glissant au lieu de garder un offset d'avant la coupure.
   if (SORTIE_AUDIBLE.ctx !== ctx || (ctx.state !== undefined && ctx.state !== SORTIE_AUDIBLE.etat)) {
-    SORTIE_AUDIBLE.ctx = ctx; SORTIE_AUDIBLE.etat = ctx.state; SORTIE_AUDIBLE.brut = []; SORTIE_AUDIBLE.i = 0; SORTIE_AUDIBLE.off = 0; SORTIE_AUDIBLE.trace = '';
+    SORTIE_AUDIBLE.ctx = ctx; SORTIE_AUDIBLE.etat = ctx.state; SORTIE_AUDIBLE.brut = []; SORTIE_AUDIBLE.temps = []; SORTIE_AUDIBLE.i = 0; SORTIE_AUDIBLE.off = 0; SORTIE_AUDIBLE.raw = 0; SORTIE_AUDIBLE.acquis = false; SORTIE_AUDIBLE.hors = 0; SORTIE_AUDIBLE.sauts = 0; SORTIE_AUDIBLE.trace = '';
   }
-  const brut = SORTIE_AUDIBLE.brut, raw = p - c * 1000;
-  if (brut.length < 32) brut.push(raw);
-  else { brut[SORTIE_AUDIBLE.i] = raw; SORTIE_AUDIBLE.i = (SORTIE_AUDIBLE.i + 1) % 32; }
-  let off = Infinity;
-  for (let i = 0; i < brut.length; i++) if (brut[i] < off) off = brut[i];
-  SORTIE_AUDIBLE.off = off;
+  const raw = p - c * 1000;
+  SORTIE_AUDIBLE.raw = raw;
+  const off = majOffsetPerfCtx(SORTIE_AUDIBLE, raw, 1, 0, seuilSautOffset(), p, 2000);
   const rendu = (p - off) / 1000;
   const lat = latenceAudio();
   const variante = profilVarianteAudio();
@@ -302,7 +347,8 @@ function audioTiming(tPerf) {
   return { mode: SORTIE_AUDIBLE.mode || '—', userAgent: (typeof navigator !== 'undefined' && navigator.userAgent) || '',
     sampleRate: ctx ? ctx.sampleRate : null, baseLatencyMs: +(lat.base * 1000).toFixed(2), outputLatencyMs: +(lat.systeme * 1000).toFixed(2),
     nativeLatencyMs: +(lat.natif * 1000).toFixed(2), latenceRetenueMs: +(lat.total * 1000).toFixed(2),
-    offsetPerfCtxMs: +(SORTIE_AUDIBLE.off || 0).toFixed(2), getOutputTimestamp: ts, positionAudible: c,
+    offsetPerfCtxMs: +(SORTIE_AUDIBLE.off || 0).toFixed(2), rawOffsetMs: +(SORTIE_AUDIBLE.raw || 0).toFixed(2),
+    getOutputTimestamp: ts, positionAudible: c,
     profil: profilVarianteAudio() };
 }
 
@@ -311,12 +357,14 @@ function audioTiming(tPerf) {
 function extDiag() {
   return {
     ext: { on: EXT.on, wait: EXT.wait, cont: EXT.cont, n: +(+EXT.n).toFixed(3), p0: EXT.p0, anc: EXT.anc,
-      off: +(+EXT.off || 0).toFixed(2), bpmE: EXT.bpmE, bpmB: EXT.bpmB,
+      off: +(+EXT.off || 0).toFixed(2), rawOff: +(+EXT.rawOff || 0).toFixed(2), bpmE: EXT.bpmE, bpmB: EXT.bpmB,
       err: EXT.err ? EXT.err.slice() : [], decalageMs: EXT.decalageMs, decalageCible: EXT.decalageCible,
-      per: EXT.per ? EXT.per.length : 0, horsPer: EXT.horsPer, offB: EXT.offB ? EXT.offB.length : 0 },
+      per: EXT.per ? EXT.per.length : 0, horsPer: EXT.horsPer, offB: EXT.offB ? EXT.offB.length : 0,
+      offAcquis: EXT.offAcquis ? 1 : 0, offHors: EXT.offHors | 0, offSauts: EXT.offSauts | 0 },
     master: { next: master.next, tick: master.tick },
-    sortie: { off: +(+SORTIE_AUDIBLE.off || 0).toFixed(2), mode: SORTIE_AUDIBLE.mode || '',
-      brut: SORTIE_AUDIBLE.brut ? SORTIE_AUDIBLE.brut.length : 0, etat: SORTIE_AUDIBLE.etat || '' }
+    sortie: { off: +(+SORTIE_AUDIBLE.off || 0).toFixed(2), raw: +(+SORTIE_AUDIBLE.raw || 0).toFixed(2), mode: SORTIE_AUDIBLE.mode || '',
+      brut: SORTIE_AUDIBLE.brut ? SORTIE_AUDIBLE.brut.length : 0, etat: SORTIE_AUDIBLE.etat || '',
+      hors: SORTIE_AUDIBLE.hors | 0, sauts: SORTIE_AUDIBLE.sauts | 0 }
   };
 }
 
@@ -324,7 +372,7 @@ function extDiag() {
 // minimum glissant (32 mesures). Utilisé par le bouton DÉVELOPPEUR « RE-CALER » : après
 // un saut de currentTime, le minimum restait pollué 40–80 ms (cf. iPad 6, iOS 17).
 function resetAudioMapping() {
-  SORTIE_AUDIBLE.brut = []; SORTIE_AUDIBLE.i = 0; SORTIE_AUDIBLE.off = 0; SORTIE_AUDIBLE.trace = '';
-  EXT.offB = []; EXT.offI = 0; EXT.off = 0; EXT.anc = 0; EXT.err = [];
+  SORTIE_AUDIBLE.brut = []; SORTIE_AUDIBLE.temps = []; SORTIE_AUDIBLE.i = 0; SORTIE_AUDIBLE.off = 0; SORTIE_AUDIBLE.raw = 0; SORTIE_AUDIBLE.acquis = false; SORTIE_AUDIBLE.hors = 0; SORTIE_AUDIBLE.sauts = 0; SORTIE_AUDIBLE.trace = '';
+  EXT.offB = []; EXT.offI = 0; EXT.off = 0; EXT.rawOff = 0; EXT.offAcquis = 0; EXT.offHors = 0; EXT.offSauts = 0; EXT.anc = 0; EXT.err = [];
   return true;
 }
