@@ -9,6 +9,8 @@ affiche / enregistre l'état utile aux essais de synchro :
 - l'état interne du suiveur MIDI : `EXT.off`, ancrage (`anc`), compteur (`n`),
   ancre de phase (`p0`), dernière erreur de phase, décalage manuel ;
 - `SORTIE.off`, `SORTIE.mode` (filtre/sortie) ;
+- `SAUTS` : ré-acquisitions détectées de la correspondance perf <-> currentTime
+  (EXT et SORTIE), et candidats en attente de confirmation ;
 - source MIDI, âge, verrouillage, BPM.
 
 Usage :
@@ -123,6 +125,9 @@ def resume(o):
         "extOffMs": e.get("off"), "anc": e.get("anc"), "n": e.get("n"), "p0": e.get("p0"),
         "errMs": (err[-1] * 1000.0) if err else None, "decalageMs": e.get("decalageMs"),
         "bpmE": e.get("bpmE"), "sortieMode": so.get("mode"),
+        "extSauts": e.get("offSauts"), "sortieSauts": so.get("sauts"),
+        "extHors": e.get("offHors"), "sortieHors": so.get("hors"),
+        "extAcquis": e.get("offAcquis"),
         "source": m.get("source"), "ageMs": m.get("ageMs"),
         "clockFollow": m.get("clockFollow"), "clock": m.get("clock"),
     }
@@ -157,7 +162,7 @@ async def main():
     sortie = open(a.json, "w", encoding="utf-8") if a.json else None
     fin = time.monotonic() + a.seconds
     print("Moniteur sonde : %d iPad(s), %.0f s, pas %.1f s" % (len(sessions), a.seconds, a.interval))
-    print("iPad            t        bpm  beatAudible-beat  EXT.off  anc  n      p0    err_ms  SORTIE.off/mode  source")
+    print("iPad            t        bpm  beatAudible-beat  EXT.off  anc  n      p0    err_ms  SORTIE.off/mode  source  sautsE/S")
     try:
         while time.monotonic() < fin:
             for s in sessions:
@@ -169,12 +174,14 @@ async def main():
                     r = resume(o)
                     if sortie:
                         sortie.write(json.dumps({"udid": s["udid"], **r}, ensure_ascii=False) + "\n")
-                    print("%-14s %s %5s %+12s %9s %4s %6s %7s %8s %8s/%-6s %s" % (
+                    print("%-14s %s %5s %+12s %9s %4s %6s %7s %8s %8s/%-6s %s  %s/%s" % (
                         s["udid"][:14], (r["t"] or "")[11:19], r["bpm"],
                         ("%+.1f" % r["diffMs"]) if r["diffMs"] is not None else "?",
                         r["extOffMs"], r["anc"], r["n"], r["p0"],
                         ("%.2f" % r["errMs"]) if r["errMs"] is not None else "—",
-                        r["sortieOffMs"], r["sortieMode"] or "—", r["source"] or "—"))
+                        r["sortieOffMs"], r["sortieMode"] or "—", r["source"] or "—",
+                        r["extSauts"] if r["extSauts"] is not None else "—",
+                        r["sortieSauts"] if r["sortieSauts"] is not None else "—"))
                 except Exception as e:
                     print("iPad %s : lecture impossible (%s)" % (s["udid"], e), file=sys.stderr)
             await asyncio.sleep(max(0.05, a.interval - (time.monotonic() % a.interval)))

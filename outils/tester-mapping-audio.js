@@ -64,4 +64,58 @@ for (const k of ['off', 'anc', 'n', 'p0', 'err', 'decalageMs', 'bpmE', 'offB']) 
 assert.ok('off' in d.sortie && 'mode' in d.sortie && 'brut' in d.sortie, 'extDiag.sortie : off, mode, brut');
 assert.ok('next' in d.master && 'tick' in d.master, 'extDiag.master : next, tick');
 
+// --- Simulation d'un saut de currentTime dans le suivi MIDI (extPulse) ---
+// Le même minimum glissant sert à ramener l'horodatage MIDI sur l'horloge audio.
+// Un saut durable de currentTime doit être ré-acquis en quelques impulsions au lieu
+// de rester sur l'ancien offset pendant ~40 s de lissage.
+{
+  const t = { perf: 0, c: 0 };
+  const sb = vm.createContext({
+    console,
+    performance: { now: () => t.perf },
+    setTimeout: () => 0, clearTimeout: () => {},
+    master: { next: 0, tick: 0 },
+    base16: () => 0.125,
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    STORE: { lireTexte: () => null },
+    ctx: { currentTime: 0, baseLatency: 0.00267, sampleRate: 48000 },
+    playing: 1,
+    S: { bpm: 120, pat: { t: [] }, kit: { v: [] }, quant: 0 },
+    applyParamsSoon: () => {}, postClk: () => {}, djShiftTransport: () => {}
+  });
+  vm.runInContext(`${source}\n;globalThis.__EXT2=EXT;globalThis.__EXT2PULSE=extPulse;`,
+    sb, { filename: '11-transport.js' });
+  const E = sb.__EXT2;
+  E.on = 1; E.wait = 0; E.cont = 0; E.n = 0; E.anc = 0;
+  const QUANT = 128 / 48000 * 1000;   // quantum 128 éch. à 48 kHz = 2,667 ms
+  const PAS = 1000 / 48;              // F8 à 120 BPM = 20,833 ms
+  const pulse = (d) => {
+    t.perf += PAS;
+    t.c = (Math.floor(t.perf / QUANT) * QUANT + d) / 1000;
+    sb.ctx.currentTime = t.c;
+    sb.__EXT2PULSE(t.perf);
+    return E.off;
+  };
+  for (let k = 0; k < 16; k++) pulse(0);
+  assert.strictEqual(E.offAcquis, 1, 'EXT.off doit être acquis après 16 impulsions');
+  assert.ok(Math.abs(E.off) <= 2, `EXT.off initial ≈ 0 ms (${E.off.toFixed(2)})`);
+
+  // Un pic isolé de 40 ms ne doit pas déclencher de ré-acquisition.
+  pulse(-40);
+  assert.strictEqual(E.offSauts, 0, 'un pic isolé ne doit pas être pris pour un saut');
+  for (let k = 0; k < 3; k++) pulse(0);
+
+  // Saut durable (currentTime en retard de 40 ms) : ré-acquisition rapide.
+  let acquisApres = -1, perdu = false;
+  for (let k = 0; k < 24; k++) {
+    pulse(-40);
+    if (!E.offAcquis) perdu = true;
+    else if (perdu && acquisApres < 0) acquisApres = k;
+  }
+  assert.strictEqual(E.offSauts, 1, 'le saut durable doit être détecté une fois');
+  assert.ok(acquisApres >= 0 && acquisApres <= 20, `EXT.off ré-acquis en ${acquisApres + 1} impulsions`);
+  assert.ok(Math.abs(E.off - 40) <= 2, `EXT.off après saut ≈ 40 ms (${E.off.toFixed(2)})`);
+  console.log(`  extPulse : saut de currentTime −40 ms, ré-acquisition en ${acquisApres + 1} impulsions, off ${E.off.toFixed(2)} ms`);
+}
+
 console.log('✓ mapping audio : extDiag (EXT/SORTIE/master) et resetAudioMapping (recalage perf ↔ currentTime)');

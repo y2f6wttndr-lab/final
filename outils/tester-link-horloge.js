@@ -156,4 +156,41 @@ assert.ok(bug.errMax <= 2, 'le repli après rejet Safari doit rester calé');
   assert.ok(Math.abs((rendu - audible) * q() * 1000 - 24) <= 1.2,
     `beat() doit rester la position de rendu (écart avec beatAudible ≈ 24 ms : ${((rendu - audible) * q() * 1000).toFixed(2)})`);
 }
+
+// 7. Saut de currentTime en cours de lecture (interruption / reprise, iPad 6) :
+//    la correspondance perf ↔ currentTime doit se ré-acquérir en quelques mesures,
+//    pas rester polluée par l'ancien minimum pendant 32 mesures.
+{
+  const fake = fauxCtx({ blockMs: 8, baseMs: 4, outMs: 4 });
+  T.setCtx(fake); T.setPlaying(1); T.setMaster(0, 0);
+  const pas = (f, decalage) => {
+    horloge = 1000 + i * 33;
+    f.currentTime = Math.floor(horloge / 8) * 8 / 1000 + decalage;
+    return Math.abs(m(phase(horloge), (horloge / 1000 + decalage - 0.008) / q()));
+  };
+  let i = 0;
+  for (; i < 160; i++) pas(fake, 0);
+  assert.strictEqual(T.aud.sauts, 0, 'aucun faux saut ne doit être détecté sur un flux stable');
+  // currentTime recule de 40 ms et y reste : l'ancien minimum est trop bas de 40 ms.
+  let errMax = 0;
+  for (let k = 0; k < 40; k++, i++) {
+    const e = pas(fake, -0.04);
+    if (k >= 12) errMax = Math.max(errMax, e);   // 12 appels après le saut
+  }
+  assert.strictEqual(T.aud.sauts, 1, 'le saut de currentTime doit être détecté une fois');
+  assert.ok(errMax <= 2, `saut de currentTime : erreur beatAudible ${errMax.toFixed(2)} ms après ré-acquisition`);
+  console.log(`  saut de currentTime −40 ms : erreur max ${errMax.toFixed(2)} ms, sauts ${T.aud.sauts}`);
+  // Un saut vers l'avant (currentTime plus grand d'un coup) est repris immédiatement.
+  const fake2 = fauxCtx({ blockMs: 8, baseMs: 4, outMs: 4 });
+  T.setCtx(fake2); T.setPlaying(1); T.setMaster(0, 0);
+  i = 0;
+  for (; i < 160; i++) pas(fake2, 0);
+  let errAvant = 0;
+  for (let k = 0; k < 20; k++, i++) {
+    const e = pas(fake2, 0.04);
+    if (k >= 12) errAvant = Math.max(errAvant, e);
+  }
+  assert.ok(errAvant <= 2, `saut de currentTime +40 ms : erreur beatAudible ${errAvant.toFixed(2)} ms`);
+  assert.ok(T.aud.sauts >= 1, 'le saut vers l’avant doit être détecté');
+}
 console.log('✓ LINK TAMBOUR — position audible : blocs, latences de sortie, getOutputTimestamp et changement de sortie');
