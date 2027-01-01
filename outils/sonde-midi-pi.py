@@ -14,9 +14,11 @@ Sortie : une ligne par message (horodatée, sens PI -> iPAD / iPAD -> PI), puis
 un résumé par sens et par type de message.
 """
 import argparse
+import json
 import os
 import shutil
 import socket
+import statistics
 import struct
 import subprocess
 import sys
@@ -215,6 +217,55 @@ def decrire(msg):
     return "MIDI " + msg.hex(" ")
 
 
+def stats_horloge(paquets_f8, bpm):
+    """Statistiques des F8 à partir de [(timestamp, nombre de F8 dans le paquet), ...]."""
+    if len(paquets_f8) < 2:
+        return None
+    ideal = 60000.0 / bpm / 24.0
+    duree = paquets_f8[-1][0] - paquets_f8[0][0]
+    total = sum(n for _, n in paquets_f8)
+    par_f8 = []
+    gros = []
+    for i in range(1, len(paquets_f8)):
+        ts0, _ = paquets_f8[i - 1]
+        ts1, n1 = paquets_f8[i]
+        dt = (ts1 - ts0) * 1000.0
+        n = max(1, int(n1))
+        par_f8.extend([dt / n] * n)
+        if dt > 1.5 * n * ideal or dt < 0.5 * n * ideal:
+            gros.append({"t": round(ts1, 6), "dt_ms": round(dt, 3), "f8": n})
+    moy = sum(par_f8) / len(par_f8)
+    return {
+        "n_f8": total,
+        "n_paquets_f8": len(paquets_f8),
+        "paquets_multiples": sum(1 for _, n in paquets_f8 if n > 1),
+        "f8_par_paquet": round(total / len(paquets_f8), 3),
+        "duree_s": round(duree, 3),
+        "bpm": round((total - 1) / duree * 60.0 / 24.0, 3) if duree > 0 else 0.0,
+        "ideal_ms": round(ideal, 3),
+        "n": len(par_f8),
+        "mean_ms": round(moy, 3),
+        "jitter_ms": round(statistics.pstdev([x - ideal for x in par_f8]), 3),
+        "min_ms": round(min(par_f8), 3),
+        "max_ms": round(max(par_f8), 3),
+        "gros_ecarts": gros,
+        "paquets": [[round(ts, 6), int(n)] for ts, n in paquets_f8],
+    }
+
+
+def nom_tmc1(msg):
+    """Nom d'une commande SysEx TAMBOUR « TMC1 » (F0 7D 'TMC1' nom=val F7), sinon None."""
+    if len(msg) < 11 or msg[0] != 0xF0 or msg[-1] != 0xF7 or msg[1:6] != b"\x7D\x54\x4D\x43\x31":
+        return None
+    sep = msg.find(b"=", 6, len(msg) - 1)
+    if sep <= 6:
+        return None
+    try:
+        return msg[6:sep].decode("ascii")
+    except UnicodeDecodeError:
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser(description="Sonde MIDI IN/OUT du Pi (RTP-MIDI vers l'iPad).")
     ap.add_argument("--seconds", type=int, default=15, help="durée de capture (défaut 15)")
@@ -222,6 +273,8 @@ def main():
     ap.add_argument("--iface", default="", help="interface réseau (défaut : route vers l'iPad)")
     ap.add_argument("--all", action="store_true", help="afficher tous les messages (défaut : 200 max par sens)")
     ap.add_argument("--summary", action="store_true", help="résumé seulement")
+    ap.add_argument("--bpm", type=float, default=120.0, help="tempo de référence pour l'idéal F8 (défaut 120)")
+    ap.add_argument("--json", metavar="FICHIER", help="enregistrer le résumé et les instants F8")
     a = ap.parse_args()
 
     if shutil.which("tcpdump") is None:
@@ -231,6 +284,9 @@ def main():
     if a.iface:
         iface = a.iface
     pcap = tempfile.mktemp(prefix="tambour-sonde-", suffix=".pcap")
+    f8 = {"OUT": [], "IN": []}
+    commandes = {"OUT": Counter(), "IN": Counter()}
+    debut_unix = time.time()
     cmd = ["tcpdump", "-i", iface, "-n", "-s", "0", "-U", "-w", pcap,
            "udp and host %s and (port 5004 or port 5005)" % a.ipad]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -249,6 +305,7 @@ def main():
         types = {"IN": Counter(), "OUT": Counter()}
         ctrl = Counter()
         pkts = Counter()
+        evenements = {"IN": [], "OUT": []}
         for ts, src, dst, payload in lire_pcap(pcap):
             if len(payload) < 2:
                 continue
@@ -261,15 +318,30 @@ def main():
             if len(payload) < 13 or (payload[0] >> 6) != 2 or (payload[1] & 0x7F) != 0x61:
                 continue
             msgs = parse_midi_list(payload[12:])
+            n_f8 = 0
             for m in msgs:
-                typ = "CLOCK" if m[0] == 0xF8 else ("START" if m[0] == 0xFA else ("STOP" if m[0] == 0xFC else (
+                if m[0] == 0xF8:
+                    n_f8 += 1
+                if m[0] == 0xF0:
+                    nom_cmd = nom_tmc1(m)
+                    if nom_cmd:
+                        commandes[sens][nom_cmd] += 1
+                typ = "CLOCK" if m[0] == 0xF8 else ("START" if m[0] == 0xFA else ("CONTINUE" if m[0] == 0xFB else ("STOP" if m[0] == 0xFC else (
                     "NRPN" if (m[0] & 0xF0) == 0xB0 and len(m) > 1 and m[1] in (99, 98, 6, 38, 102, 103) else (
                         "CC" if (m[0] & 0xF0) == 0xB0 else ("SYSEX" if m[0] == 0xF0 else (
-                            "NOTE" if (m[0] & 0xF0) in (0x80, 0x90) else "AUTRE"))))))
+                            "NOTE" if (m[0] & 0xF0) in (0x80, 0x90) else "AUTRE")))))))
                 types[sens][typ] += 1
+                if typ in ("START", "STOP", "CONTINUE", "NOTE", "CC"):
+                    if len(evenements[sens]) < 5000:
+                        ev = {"t": round(ts, 6), "type": typ}
+                        if typ in ("NOTE", "CC"):
+                            ev["data"] = bytes(m).hex()
+                        evenements[sens].append(ev)
                 if not a.summary and (a.all or len(lignes[sens]) < 200):
                     lignes[sens].append("%s %s -> %s  %s" % (time.strftime("%H:%M:%S", time.localtime(ts)),
                                                              src, dst, decrire(m)))
+            if n_f8:
+                f8[sens].append((ts, n_f8))
         if not a.summary:
             for sens in ("OUT", "IN"):
                 if lignes[sens]:
@@ -281,6 +353,53 @@ def main():
             print("%s : %d paquets (dont contrôle AppleMIDI : %d)" % (nom, pkts[sens], ctrl[sens]))
             if types[sens]:
                 print("  messages : " + ", ".join("%s=%d" % (k, v) for k, v in types[sens].most_common()))
+        horloge = {}
+        for sens in ("OUT", "IN"):
+            st = stats_horloge(f8[sens], a.bpm)
+            if st:
+                horloge[sens] = st
+        if horloge:
+            print("\n=== HORLOGE F8 ===")
+            for sens, nom in (("OUT", "Pi -> iPad"), ("IN", "iPad -> Pi")):
+                st = horloge.get(sens)
+                if not st:
+                    continue
+                note = " · F8 regroupés par paquet" if st["paquets_multiples"] else ""
+                print("%s : %d F8 en %.2f s · %.2f F8/paquet · %.3f BPM%s" % (
+                    nom, st["n_f8"], st["duree_s"], st["f8_par_paquet"], st["bpm"], note))
+                print("  intervalles : n=%d · idéal %.3f ms · moyenne %.3f ms · jitter %.3f ms · min %.3f · max %.3f" % (
+                    st["n"], st["ideal_ms"], st["mean_ms"], st["jitter_ms"], st["min_ms"], st["max_ms"]))
+                if st["gros_ecarts"]:
+                    print("  écarts > 1,5× (ou < 0,5×) : %d" % len(st["gros_ecarts"]))
+                    for e in st["gros_ecarts"][:10]:
+                        print("    %s  dt=%.1f ms (%d F8)" % (
+                            time.strftime("%H:%M:%S", time.localtime(e["t"])) + ".%03d" % int((e["t"] % 1) * 1000),
+                            e["dt_ms"], e["f8"]))
+        for sens, nom in (("OUT", "Pi -> iPad"), ("IN", "iPad -> Pi")):
+            if commandes[sens]:
+                print("\n=== COMMANDES TMC1 %s ===" % nom)
+                for k, v in commandes[sens].most_common(15):
+                    print("  %-22s %d" % (k, v))
+        if a.json:
+            try:
+                dossier = os.path.dirname(os.path.abspath(a.json))
+                if dossier:
+                    os.makedirs(dossier, exist_ok=True)
+                resultat = {
+                    "debut_unix": round(debut_unix, 6), "fin_unix": round(time.time(), 6),
+                    "duree_s": a.seconds, "bpm_reference": a.bpm,
+                    "paquets": {s: pkts[s] for s in ("OUT", "IN")},
+                    "controle": {s: ctrl[s] for s in ("OUT", "IN")},
+                    "messages": {s: dict(types[s]) for s in ("OUT", "IN")},
+                    "commandes": {s: dict(commandes[s]) for s in ("OUT", "IN")},
+                    "horloge": horloge,
+                    "evenements": evenements,
+                }
+                with open(a.json, "w", encoding="utf-8") as f:
+                    json.dump(resultat, f, ensure_ascii=False, indent=1)
+                print("  JSON : %s" % a.json)
+            except OSError as e:
+                print("  JSON non écrit : %s" % e)
     finally:
         try:
             os.remove(pcap)

@@ -21,6 +21,7 @@ const suites = [
   ['LINK TAMBOUR local (trois iPad, tempo, lecture/arrêt, phase)', ['outils/tester-link-tambour.js']],
   ['Ableton Link (LinkKit) — tempo, lecture/arrêt partagés, phase de rendu', ['outils/tester-link-linkkit.js']],
   ['LINK TAMBOUR — phase AUDIBLE (pas programmés à l’avance, latence, tempo)', ['outils/tester-link-audio.js']],
+  ['mapping audio perf↔currentTime (extDiag, beatAudible, recalage)', ['outils/tester-mapping-audio.js']],
   ['LINK TAMBOUR — position audible du moteur (blocs, sortie, getOutputTimestamp)', ['outils/tester-link-horloge.js']],
   ['synchro (OFF · LINK · MIDI) et horloge MIDI indépendante (émission/réception)', ['outils/tester-synchro-esclave.js']],
   ['SYNCHRO MIDI — le choix de la synchro active MIDI automatiquement', ['outils/tester-synchro-midi.js']],

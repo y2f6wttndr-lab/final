@@ -41,7 +41,7 @@ return{get S(){return S},get ctx(){return ctx},get playing(){return playing},NAM
  cache:{get tampons(){return CACHE.size},get octets(){return cacheOctets},get maxOctets(){return CACHE_MAX_OCTETS},get maxTampons(){return CACHE_MAX}},
  // [LINK] beat() = position de RENDU ; beatAudible(tPerf) = ce que le haut-parleur JOUE à tPerf
  // (latence de sortie et blocs de ctx.currentTime compensés) ; shift en secondes, positif = plus tard.
- transport:{beat:()=>playing&&ctx?(ctx.currentTime-(master.next-master.tick*base16()))/(4*base16()):null,beatAudible,shift:djShiftTransport,clock:()=>DJ.clk?Object.assign({},DJ.clk):null,audioTiming},
+ transport:{beat:()=>playing&&ctx?(ctx.currentTime-(master.next-master.tick*base16()))/(4*base16()):null,beatAudible,shift:djShiftTransport,clock:()=>DJ.clk?Object.assign({},DJ.clk):null,audioTiming,extDiag,resetAudioMapping},
  // [SYNCHRO] qui commande le tempo : Ableton Link, horloge MIDI externe, ou TAMBOUR (TAMBOUR SUIT ne force alors pas le tempo)
  sync:{set:synSet,get owner(){return synOwner()},tempoMaitre:verrouBpm},
  ext:{follow:extFollow,pulse:extPulse,start:extStart,cont:extCont,stop:extStop,spp:extSpp,decalage:extDecalage},

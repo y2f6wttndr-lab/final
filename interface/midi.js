@@ -124,6 +124,8 @@ const MIDI = (() => {
       cfg(x.phys); dev(x); seen.add(x.phys);
       x.port.onmidimessage = (e) => onMsg(e.data, x, e.timeStamp);
     }
+    // un appareil « sortie seule » doit aussi figurer dans la liste (ON/OFF, IN/OUT par appareil)
+    for (const o of M.outs) { if (!devs.has(o.phys)) dev(o); seen.add(o.phys); }
     for (const k of [...devs.keys()]) if (!seen.has(k) && !devs.get(k).virtuel) { devs.delete(k); TRAFIC.delete(k); }   // appareils virtuels gardés
     for (const d of devs.values()) {
       d.ins = M.ins.filter((x) => x.phys === d.key); d.outs = M.outs.filter((o) => o.phys === d.key);
@@ -153,6 +155,10 @@ const MIDI = (() => {
   // ---------- réception ----------
   function onMsg(data, x, ts) {
     if (M.off) return;
+    // [FILTRE PAR APPAREIL] ON/OFF et sens : un appareil coupé ou réglé « OUT » ne
+    // fournit plus rien à l'app (horloge comprise) ; le compteur REÇU ne bouge plus.
+    const c0 = cfg(kOf(x));
+    if (!c0.on || cDir(x) === 'out') return;
     noterTrafic(kOf(x), 'rx');   // avant tout routage : l'indicateur voit aussi les messages absorbés par NET.recv et les horloges
     const s = data[0];
     // [MACKIE ÉTENDU] le nouveau pupitre Pi n'utilise que ce SysEx dédié ; les SMC-Mixer et autres appareils ne l'émettent pas.
@@ -301,6 +307,16 @@ const MIDI = (() => {
   function releaseSource(sk) {
     for (const [k, o] of owner) if (k.startsWith(sk + ':')) { TB.noteOff(o.i, o.n); relacherNote(o); owner.delete(k); }
     const s = src.get(sk); if (s) { for (const t of s.susT) TB.ctl(t, 'sus', 0); s.susT.clear(); s.sus = 0; }
+  }
+  // [FILTRE PAR APPAREIL] relâche ce que l'appareil tenait (notes, sustain, molettes)
+  function relacherAppareil(key) {
+    for (const sk of [...src.keys()]) if (sk.startsWith(key + ':')) releaseSource(sk);
+    for (const [k, o] of [...owner]) if (k.startsWith(key + ':')) { TB.noteOff(o.i, o.n); relacherNote(o); owner.delete(k); }
+  }
+  // Si l'horloge sortait vers cet appareil, lui envoyer d'abord FC avant de le couper.
+  function envoyerFCAppareil(d) {
+    if (!CK.on || !d) return;
+    for (const o of d.outs) if (!isSmcDev(o.phys)) { try { o.port.send([0xFC]); } catch (e) { /* sortie fermée */ } }
   }
   // changement de piste en mode OMNI : les notes tenues restent à leur piste, l'état des contrôles suit la nouvelle piste
   function retarget(old, nw) {
@@ -486,7 +502,14 @@ const MIDI = (() => {
   const NAVLBL = { play: 'LECTURE ⏵', pause: 'PAUSE ⏸', rec: 'ENREGISTREMENT ⏺', mode: 'MODE (⏪)', ff: 'AVANCE ⏩', bl: '«', br: '»', up: '▲', dn: '▼', le: '◀', ri: '▶' };
   const devs = new Map();   // appareil → { key, name, ins, outs, smc, press, leds, own, fpos, fT, fsT, fsV, fsent, ledT, meterT }
   const kOf = (a) => (typeof a === 'string' ? a : a.phys || a.key);
-  function cfg(key) { const C = ST.ctrls || (ST.ctrls = {}); let c = C[key]; if (!c) c = C[key] = { on: 1, type: 'auto', role: 'auto', page2: 'mix', target: -1, classic: 0 }; return c; }
+  function cfg(key) { const C = ST.ctrls || (ST.ctrls = {}); let c = C[key]; if (!c) c = C[key] = { on: 1, type: 'auto', role: 'auto', page2: 'mix', target: -1, classic: 0, dir: 'both' }; return c; }
+  // [FILTRE PAR APPAREIL] ON/OFF (on) et sens (dir : 'in', 'out' ou 'both').
+  // Un appareil coupé n'envoie ni ne reçoit plus rien ; 'in' supprime ses sorties,
+  // 'out' supprime ses entrées (horloge comprise).
+  const cDir = (a) => { const d = cfg(kOf(a)).dir; return d === 'in' || d === 'out' ? d : 'both'; };
+  const cOn = (a) => !!cfg(kOf(a)).on;
+  const cIn = (a) => cOn(a) && cDir(a) !== 'out';
+  const cOut = (a) => cOn(a) && cDir(a) !== 'in';
   function isSmcDev(a) { const k = kOf(a), c = cfg(k), d = devs.get(k); return c.type === 'smc' || (c.type === 'auto' && isSmcName(d ? d.name : a.label || a.name || k)); }
   function roleOf(a) {
     // tout SMC suit la page choisie à l'écran (MIXEUR, ÉDITION…) ; un SMC n'a sa propre page que s'il est réglé à la main en « second »
@@ -533,7 +556,7 @@ const MIDI = (() => {
   }
   const nomDe = (d) => { const n = String(cfg(d.key).nom || '').trim(); return n || d.name; };
   function devList() {
-    return [...devs.values()].map((d) => { const smc = isSmcDev(d.key), t = trafic(d.key); return { key: d.key, name: nomDe(d), port: d.name, virtuel: !!d.virtuel, kind: d.kind || '', smc, role: smc ? roleOf(d.key) : null, page: smc ? pageOf(d.key) : null, ins: d.ins.length, outs: d.outs.length, rxDernier: t.rx, txDernier: t.tx, rxN: t.rxN, txN: t.txN }; });
+    return [...devs.values()].map((d) => { const smc = isSmcDev(d.key), t = trafic(d.key); return { key: d.key, name: nomDe(d), port: d.name, virtuel: !!d.virtuel, kind: d.kind || '', smc, role: smc ? roleOf(d.key) : null, page: smc ? pageOf(d.key) : null, ins: d.ins.length, outs: d.outs.length, on: cfg(d.key).on ? 1 : 0, dir: cDir(d.key), rxDernier: t.rx, txDernier: t.tx, rxN: t.rxN, txN: t.txN }; });
   }
   // ---------- SMC-Mixer (protocole Mackie Control, mode DAW du boîtier) ----------
   // Table vérifiée sur deux relevés faits avec le boîtier (MIDI learn « M-Wave SMC-Mixer Broadcast Mapping » et
@@ -599,13 +622,13 @@ const MIDI = (() => {
   // ---------- voyants ----------
   // Boutons : note-on vers TOUTES les sorties de l'appareil (127 = allumé, 0 = éteint ; le SMC ignore les note-off).
   // Appelé à chaque image : seul ce qui a changé est envoyé ; les boutons sont tous renvoyés toutes les 3 s (SMC rebranché…).
-  const send = (d, msg) => { let ok = false; for (const o of d.outs) { try { o.port.send(msg); ok = true; } catch (e) { /* sortie fermée */ } } if (ok) noterTrafic(d.key, 'tx'); };
+  const send = (d, msg) => { if (!cOn(d.key) || cDir(d.key) === 'in') return; let ok = false; for (const o of d.outs) { if (!cOut(o.phys)) continue; try { o.port.send(msg); ok = true; } catch (e) { /* sortie fermée */ } } if (ok) noterTrafic(d.key, 'tx'); };
   // ---------- horloge de sortie MIDI : route indépendante de la SYNCHRO ----------
   // 24 impulsions par noire (F8), FA au départ (ou F2 + FB si déjà en lecture), FC à l'arrêt. L'horloge tourne
   // aussi à l'arrêt (esclaves prêts, tempo connu) et n'est jamais envoyée au SMC-Mixer. Impulsions calées sur
   // l'horloge audio et horodatées Web MIDI (base performance.now) : le pont midi-ios.js les planifie.
   function clockOut() {
-    const outs = M.acc && horlogeEnvoyeeActive() ? M.outs.filter((o) => !isSmcDev(o.phys)) : [];
+    const outs = M.acc && horlogeEnvoyeeActive() ? M.outs.filter((o) => !isSmcDev(o.phys) && cOut(o.phys)) : [];
     if (!outs.length) { CK.on = false; return; }
     const ctx = TB.ctx; if (!ctx) return;
     const all = (msg, ts) => outs.forEach((o) => {   // repli sans horodatage si la sortie refuse le 2e argument
@@ -661,14 +684,14 @@ const MIDI = (() => {
   // [TIMERS] minuteur seulement si l'émission d'horloge est active ET qu'une sortie non-SMC existe.
   function clockOutStop(envoyerFC) {
     const tournait = CK.on; if (clockTimer) { clearTimeout(clockTimer); clockTimer = 0; } CK.on = false;
-    if (tournait && envoyerFC === true && M.acc && !M.off) for (const o of M.outs) if (!isSmcDev(o.phys)) {
+    if (tournait && envoyerFC === true && M.acc && !M.off) for (const o of M.outs) if (!isSmcDev(o.phys) && cOut(o.phys)) {
       try { o.port.send([0xFC]); noterTrafic(o.phys, 'tx'); } catch (e) { /* sortie fermée */ }
     }
     CK.stopN = null; CK.stopBpm = 0;
   }
   function clockOutTick() {
     clockTimer = 0;
-    if (!M.acc || M.off || !horlogeEnvoyeeActive() || !M.outs.some((o) => !isSmcDev(o.phys))) { CK.on = false; return; }
+    if (!M.acc || M.off || !horlogeEnvoyeeActive() || !M.outs.some((o) => !isSmcDev(o.phys) && cOut(o.phys))) { CK.on = false; return; }
     clockOut(); if (!clockTimer) clockTimer = setTimeout(clockOutTick, 8);
   }
   function clockOutRefresh(envoyerFC) { clockOutStop(envoyerFC === true); if (horlogeEnvoyeeActive()) clockOutTick(); }
@@ -676,7 +699,7 @@ const MIDI = (() => {
   // ts : heure performance.now() de l'envoi (le séquenceur programme à l'avance) ; rend le nombre de sorties qui ont reçu le message
   function envoyer(dev, msg, ts) {
     if (!M.acc || M.off) return 0; let n = 0;
-    for (const o of M.outs) { if (dev ? o.key !== dev : isSmcDev(o.phys)) continue; try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); n++; noterTrafic(o.phys, 'tx'); } catch (e) { /* sortie fermée */ } }
+    for (const o of M.outs) { if (dev ? o.key !== dev : isSmcDev(o.phys)) continue; if (!cOut(o.phys)) continue; try { if (ts != null) o.port.send(msg, ts); else o.port.send(msg); n++; noterTrafic(o.phys, 'tx'); } catch (e) { /* sortie fermée */ } }
     return n;
   }
   const LIT = 130;   // durée (ms) du voyant de piste après une note
@@ -803,12 +826,48 @@ const MIDI = (() => {
     M.mon.push({ pk, ch, t }); if (M.mon.length > 80) M.mon.splice(0, M.mon.length - 80); M.monRev++;
   }
   const active = (pk) => performance.now() - (M.act[pk] || -1e9) < 160;
+  // [FILTRE PAR APPAREIL] ON/OFF et sens (in/out/both) ; coupure et réactivation globales.
+  function setDeviceOn(key, on) {
+    const c = cfg(key), d = devs.get(key);
+    if (!on && c.on) { envoyerFCAppareil(d); relacherAppareil(key); }
+    c.on = on ? 1 : 0;
+    CTRL.saveSoon(); CTRL.emit('midi'); clockOutRefresh();
+    return !!c.on;
+  }
+  function setDeviceDir(key, dir) {
+    const c = cfg(key), d = devs.get(key);
+    c.dir = (dir === 'in' || dir === 'out') ? dir : 'both';
+    if (c.dir === 'out') { envoyerFCAppareil(d); relacherAppareil(key); }
+    CTRL.saveSoon(); CTRL.emit('midi'); clockOutRefresh();
+    return c.dir;
+  }
+  function couperAppareils() {
+    let n = 0;
+    for (const d of devs.values()) {
+      if (d.virtuel) continue;
+      const c = cfg(d.key);
+      if (c.on) { envoyerFCAppareil(d); relacherAppareil(d.key); c.on = 0; n++; }
+    }
+    CTRL.saveSoon(); CTRL.emit('midi'); clockOutRefresh();
+    return n;
+  }
+  function reactiverAppareils() {
+    let n = 0;
+    for (const d of devs.values()) {
+      if (d.virtuel) continue;
+      const c = cfg(d.key);
+      if (!c.on) { c.on = 1; n++; }
+    }
+    CTRL.saveSoon(); CTRL.emit('midi'); clockOutRefresh();
+    return n;
+  }
   return {
     get disponible() { return disponibleMIDI(); }, get source() { return sourceMIDI(); },
     setMonitor(on) { M.monOn = !!on; },
     get status() { return M.status; }, get ok() { return M.ok; }, get actif() { return M.ok && !M.off; }, get ins() { return M.ins; }, get outs() { return M.outs; }, get maps() { return M.maps; },
     get learning() { return M.learn; }, get mon() { return M.mon; }, get monRev() { return M.monRev; }, get clock() { return M.clock; }, get clockFollow() { return M.clockFollow; }, get smcSeen() { return M.smcSeen; },
     enable, setEnabled, bind, route, retarget, panic, envoyer, inject, virtual, removeVirtual, learnStart, learnCancel, forget, mapsFor, sigText, uncatch, ghost, keyOf, syncLeds, ledsOff, active,
+    setDeviceOn, setDeviceDir, couperAppareils, reactiverAppareils,
     clockOutRefresh, clockOutStop, rafraichirSuivi, couperSuivi, verrouActif,
     get syncSource() { return M.syncSource; }, get syncSourceName() { return M.syncSourceName; }, get syncLockAge() { return M.syncSource ? performance.now() - M.syncLastPulse : null; },
     onNote(fn) { if (typeof fn !== 'function') return () => {}; abonnesNote.add(fn); return () => abonnesNote.delete(fn); },

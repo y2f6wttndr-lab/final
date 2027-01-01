@@ -305,3 +305,26 @@ function audioTiming(tPerf) {
     offsetPerfCtxMs: +(SORTIE_AUDIBLE.off || 0).toFixed(2), getOutputTimestamp: ts, positionAudible: c,
     profil: profilVarianteAudio() };
 }
+
+// [DIAGNOSTIC MIDI] état interne du suiveur EXT et des correspondances perf ↔ currentTime.
+// La sonde ne montrait ni EXT.off, ni l'ancrage, ni l'erreur de phase, ni le compteur d'impulsions.
+function extDiag() {
+  return {
+    ext: { on: EXT.on, wait: EXT.wait, cont: EXT.cont, n: +(+EXT.n).toFixed(3), p0: EXT.p0, anc: EXT.anc,
+      off: +(+EXT.off || 0).toFixed(2), bpmE: EXT.bpmE, bpmB: EXT.bpmB,
+      err: EXT.err ? EXT.err.slice() : [], decalageMs: EXT.decalageMs, decalageCible: EXT.decalageCible,
+      per: EXT.per ? EXT.per.length : 0, horsPer: EXT.horsPer, offB: EXT.offB ? EXT.offB.length : 0 },
+    master: { next: master.next, tick: master.tick },
+    sortie: { off: +(+SORTIE_AUDIBLE.off || 0).toFixed(2), mode: SORTIE_AUDIBLE.mode || '',
+      brut: SORTIE_AUDIBLE.brut ? SORTIE_AUDIBLE.brut.length : 0, etat: SORTIE_AUDIBLE.etat || '' }
+  };
+}
+
+// Ré-acquiert les correspondances perf ↔ currentTime sans attendre l'expiration du
+// minimum glissant (32 mesures). Utilisé par le bouton DÉVELOPPEUR « RE-CALER » : après
+// un saut de currentTime, le minimum restait pollué 40–80 ms (cf. iPad 6, iOS 17).
+function resetAudioMapping() {
+  SORTIE_AUDIBLE.brut = []; SORTIE_AUDIBLE.i = 0; SORTIE_AUDIBLE.off = 0; SORTIE_AUDIBLE.trace = '';
+  EXT.offB = []; EXT.offI = 0; EXT.off = 0; EXT.anc = 0; EXT.err = [];
+  return true;
+}
